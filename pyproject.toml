@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "validador-fiscal"
+version = "26.07.01"
+description = "BM Plans - Validador Fiscal"
+authors = [
+    { name = "Engenheiro Sênior" }
+]
+requires-python = ">=3.8"
+dependencies = [
+    "customtkinter>=5.2.0"
+]
+
+[project.scripts]
+validador = "validador.main:main"
