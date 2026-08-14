@@ -60,9 +60,3 @@ BM Plans/
 │       └── main.py        # Interface principal (CustomTkinter)
 └── README.md
 ```
-
-## 📄 Licença
-Consulte o arquivo de licença, se aplicável, ou o autor para saber mais sobre as condições de uso.
-
-## 👤 Autores
-* Engenheiro Sênior - BM Plans
