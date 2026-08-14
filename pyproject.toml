@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "validador-fiscal"
-version = "26.07.01"
+version = "26.08.01"
 description = "BM Plans - Validador Fiscal"
 authors = [
     { name = "Engenheiro Sênior" }

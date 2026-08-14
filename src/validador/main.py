@@ -29,7 +29,7 @@ ctk.set_default_color_theme("blue") # Detalhes em Azul
 class ValidadorApp(ctk.CTk):
     def __init__(self):
         super().__init__()
-        self.title("BM Plans - v26.07.01")
+        self.title("BM Plans - v26.08.01")
         self.geometry("600x530")
         self.resizable(False, False)
         
