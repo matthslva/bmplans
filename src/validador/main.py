@@ -73,6 +73,7 @@ class ValidadorApp(ctk.CTk):
         self.opcoes_crt = [
             "Selecione um regime...",
             "CRT 1 - Simples Nacional",
+            "CRT 2 - Simples Nacional - Com excesso de sublimite de receita bruta",
             "CRT 3 - Regime Normal (Lucro Real)",
             "CRT 3 - Regime Normal (Lucro Presumido)"
         ]
