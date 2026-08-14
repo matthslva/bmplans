@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from validador.leitor import ler_csv
 from validador.regras import validar_dados, comparar_estrutura
 from validador.relatorio import gerar_relatorio_erros
+from validador.fix import aplicar_correcoes_em_lote
 
 # Configuração do Logger de sistema
 LOG_FILE = "erros_sistema.log"
@@ -82,6 +83,9 @@ class ValidadorApp(ctk.CTk):
         self.cmb_crt.grid(row=5, column=0, pady=(0, 15), padx=(0, 10))
         self.cmb_crt.set(self.opcoes_crt[0])
         
+        self.btn_fix = ctk.CTkButton(self.frame_inputs, text="🔧", command=self.abrir_menu_fix, width=40, height=30, font=ctk.CTkFont(size=18), fg_color="#F39C12", hover_color="#D68910")
+        self.btn_fix.grid(row=5, column=1, pady=(0, 15))
+        
         # Botão de Ação Principal
         self.btn_validar = ctk.CTkButton(self, text="Iniciar Validação", command=self.iniciar_processo, font=ctk.CTkFont(size=15, weight="bold"), height=45, state="disabled")
         self.btn_validar.pack(pady=(15, 10))
@@ -106,6 +110,19 @@ class ValidadorApp(ctk.CTk):
         entry.delete(0, 'end')
         entry.insert(0, text)
         entry.configure(state="disabled")
+
+    def abrir_menu_fix(self):
+        if not self.caminho_ajustado:
+            messagebox.showwarning("Aviso", "Selecione a planilha ajustada primeiro para aplicar correções em lote.")
+            return
+            
+        resposta = messagebox.askyesno("Correções em Lote", "Deseja aplicar os ajustes de correção em lote na planilha ajustada?")
+        if resposta:
+            sucesso = aplicar_correcoes_em_lote(self.caminho_ajustado)
+            if sucesso:
+                messagebox.showinfo("Sucesso", "Correções aplicadas com sucesso!")
+            else:
+                messagebox.showerror("Erro", "Falha ao aplicar as correções.")
 
     def selecionar_original(self):
         caminho = filedialog.askopenfilename(title="Selecione o CSV Original", filetypes=[("CSV", "*.csv")])
