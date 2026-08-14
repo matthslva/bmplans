@@ -113,16 +113,34 @@ class ValidadorApp(ctk.CTk):
 
     def abrir_menu_fix(self):
         if not self.caminho_ajustado:
-            messagebox.showwarning("Aviso", "Selecione a planilha ajustada primeiro para aplicar correções em lote.")
+            messagebox.showwarning("Aviso", "Selecione a planilha ajustada primeiro para acessar o menu de correções.")
             return
             
-        resposta = messagebox.askyesno("Correções em Lote", "Deseja aplicar os ajustes de correção em lote na planilha ajustada?")
-        if resposta:
-            sucesso = aplicar_correcoes_em_lote(self.caminho_ajustado)
-            if sucesso:
-                messagebox.showinfo("Sucesso", "Correções aplicadas com sucesso!")
-            else:
-                messagebox.showerror("Erro", "Falha ao aplicar as correções.")
+        janela_fix = ctk.CTkToplevel(self)
+        janela_fix.title("Menu de Correções 🔧")
+        janela_fix.geometry("400x350")
+        janela_fix.resizable(False, False)
+        
+        janela_fix.grab_set()
+        janela_fix.focus_force()
+        
+        lbl_titulo = ctk.CTkLabel(janela_fix, text="Correções em Lote", font=ctk.CTkFont(size=20, weight="bold"), text_color="#1f538d")
+        lbl_titulo.pack(pady=(20, 15))
+        
+        lbl_desc = ctk.CTkLabel(janela_fix, text="Selecione o ajuste desejado:", font=ctk.CTkFont(size=13))
+        lbl_desc.pack(pady=(0, 20))
+        
+        btn_f1 = ctk.CTkButton(janela_fix, text="FUNÇÃO 1", height=35)
+        btn_f1.pack(pady=5, fill="x", padx=50)
+        
+        btn_f2 = ctk.CTkButton(janela_fix, text="FUNÇÃO 2", height=35)
+        btn_f2.pack(pady=5, fill="x", padx=50)
+        
+        btn_f3 = ctk.CTkButton(janela_fix, text="FUNÇÃO 3", height=35)
+        btn_f3.pack(pady=5, fill="x", padx=50)
+        
+        btn_fechar = ctk.CTkButton(janela_fix, text="Fechar", command=janela_fix.destroy, fg_color="#C0392B", hover_color="#922B21", height=35)
+        btn_fechar.pack(pady=(25, 10), fill="x", padx=50)
 
     def selecionar_original(self):
         caminho = filedialog.askopenfilename(title="Selecione o CSV Original", filetypes=[("CSV", "*.csv")])
