@@ -1,17 +1,18 @@
 import sys
 import customtkinter as ctk
 from tkinter import filedialog, messagebox
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Tuple
 from pathlib import Path
 import threading
 import logging
 import traceback
+import csv
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from validador.leitor import ler_csv
 from validador.regras import validar_dados, comparar_estrutura
-from validador.relatorio import gerar_relatorio_erros
+from validador.relatorio import gerar_relatorio_erros_csv
 from validador.fix import aplicar_correcoes_em_lote
 
 # Configuração do Logger de sistema
@@ -23,18 +24,19 @@ logging.basicConfig(
 )
 
 # Tema e Cores
-ctk.set_appearance_mode("Light") # Fundo Branco
-ctk.set_default_color_theme("blue") # Detalhes em Azul
+ctk.set_appearance_mode("Light")
+ctk.set_default_color_theme("blue")
 
 class ValidadorApp(ctk.CTk):
     def __init__(self):
         super().__init__()
-        self.title("BM Plans - v26.08.01")
+        self.title("BM Plans - v26.08.03")
         self.geometry("600x530")
         self.resizable(False, False)
         
         self.caminho_original = None
         self.caminho_ajustado = None
+        self.resultado_validacao = None
         
         # Cabeçalho
         self.lbl_title = ctk.CTkLabel(self, text="BM Plans", font=ctk.CTkFont(size=28, weight="bold"), text_color="#1f538d")
@@ -95,10 +97,13 @@ class ValidadorApp(ctk.CTk):
         self.frame_progress.pack(fill="x", padx=40, pady=5)
         
         self.progress_bar = ctk.CTkProgressBar(self.frame_progress, mode="determinate")
-        self.progress_bar.pack(fill="x", pady=(0, 5))
+        self.progress_bar.pack(side="left", fill="x", expand=True, padx=(0, 10))
         self.progress_bar.set(0)
         
-        self.lbl_percent = ctk.CTkLabel(self.frame_progress, text="0%", font=ctk.CTkFont(size=12))
+        self.btn_resumo = ctk.CTkButton(self.frame_progress, text="❕", font=ctk.CTkFont(size=16, weight="bold"), width=30, height=30, fg_color="#3498DB", hover_color="#2980B9", state="disabled", command=self.abrir_resumo)
+        self.btn_resumo.pack(side="right")
+        
+        self.lbl_percent = ctk.CTkLabel(self, text="0%", font=ctk.CTkFont(size=12))
         self.lbl_percent.pack()
         
         # Status Label
@@ -148,6 +153,7 @@ class ValidadorApp(ctk.CTk):
             self.caminho_original = Path(caminho)
             self._set_entry_text(self.txt_orig, self.caminho_original.name)
             self.verificar_prontidao()
+            self.desabilitar_resumo()
 
     def selecionar_ajustado(self):
         caminho = filedialog.askopenfilename(title="Selecione o CSV Ajustado", filetypes=[("CSV", "*.csv")])
@@ -155,9 +161,13 @@ class ValidadorApp(ctk.CTk):
             self.caminho_ajustado = Path(caminho)
             self._set_entry_text(self.txt_aju, self.caminho_ajustado.name)
             self.verificar_prontidao()
+            self.desabilitar_resumo()
             
+    def desabilitar_resumo(self):
+        self.btn_resumo.configure(state="disabled")
+        self.resultado_validacao = None
+
     def verificar_prontidao(self, *args):
-        # O botão só ativa se tivermos os 2 arquivos E um regime válido selecionado
         if (self.caminho_original and 
             self.caminho_ajustado and 
             self.cmb_crt.get() != "Selecione um regime..."):
@@ -172,11 +182,11 @@ class ValidadorApp(ctk.CTk):
 
     def iniciar_processo(self):
         self.btn_validar.configure(state="disabled")
+        self.btn_resumo.configure(state="disabled")
         self.status_label.configure(text="Iniciando...", text_color="#1f538d")
         self.progress_bar.set(0)
         self.lbl_percent.configure(text="0%")
         
-        # Extrai o CRT escolhido na UI antes de enviar para a thread separada
         crt_selecionado = self.cmb_crt.get()
         
         threading.Thread(target=self._fluxo_validacao, args=(crt_selecionado,), daemon=True).start()
@@ -201,29 +211,139 @@ class ValidadorApp(ctk.CTk):
             self.status_label.configure(text="Validando dados (Regras Fiscais)...")
             
             def callback(atual, total):
-                # Utiliza after para atualizar a interface gráfica a partir da thread
                 self.after(0, self.atualizar_progresso, atual, total)
                 
-            erros = validar_dados(dados_orig, dados_aju, crt_selecionado, callback_progresso=callback)
+            self.resultado_validacao = validar_dados(dados_orig, dados_aju, crt_selecionado, callback_progresso=callback)
             
-            output_path = self.caminho_ajustado.parent / f"erros_validacao_{self.caminho_ajustado.stem}.txt"
-            
-            if erros:
-                gerar_relatorio_erros(erros, output_path)
-                messagebox.showwarning("Validação Concluída com Erros", f"Foram encontrados {len(erros)} erro(s) de regra.\nRelatório gerado em:\n{output_path}")
-                self.status_label.configure(text=f"Finalizado: {len(erros)} erro(s).", text_color="red")
-            else:
-                messagebox.showinfo("Sucesso", "Validação concluída com sucesso! Nenhum erro de regra encontrado.")
-                self.status_label.configure(text="Sucesso! Nenhum erro encontrado.", text_color="green")
+            # Quando finaliza, exibe mensagem confirmando a validação em tela
+            self.after(0, self.finalizar_validacao_ui)
                 
         except Exception as e:
             erro_str = traceback.format_exc()
             logging.error(f"Erro grave de validação:\n{erro_str}")
             messagebox.showerror("Erro Crítico no Sistema", f"Ocorreu um erro inesperado.\nVerifique o arquivo 'erros_sistema.log'.\n\nDetalhes:\n{e}")
             self.status_label.configure(text="Erro crítico de sistema.", text_color="red")
-            
-        finally:
             self.btn_validar.configure(state="normal")
+
+    def finalizar_validacao_ui(self):
+        qtd_erros = len(self.resultado_validacao["erros"])
+        qtd_avisos = len(self.resultado_validacao["avisos"])
+        
+        if qtd_erros > 0:
+            self.status_label.configure(text=f"Finalizado: {qtd_erros} erro(s).", text_color="red")
+            messagebox.showwarning("Validação Concluída", f"Foram encontrados {qtd_erros} erro(s) e {qtd_avisos} aviso(s).\n\nClique no botão '❕' para exibir os detalhes.")
+        else:
+            self.status_label.configure(text="Sucesso! Nenhum erro encontrado.", text_color="green")
+            messagebox.showinfo("Validação Concluída", f"Arquivo validado com sucesso! Nenhum erro encontrado.\n({qtd_avisos} aviso(s) gerados).\n\nClique no botão '❕' para exibir os detalhes.")
+            
+        self.btn_resumo.configure(state="normal")
+        self.btn_validar.configure(state="normal")
+
+    def abrir_resumo(self):
+        if not self.resultado_validacao:
+            return
+            
+        resumo_win = ctk.CTkToplevel(self)
+        resumo_win.title("Detalhes da Validação ❕")
+        resumo_win.geometry("450x380")
+        resumo_win.resizable(False, False)
+        resumo_win.grab_set()
+        resumo_win.focus_force()
+        
+        lbl_titulo = ctk.CTkLabel(resumo_win, text="Resumo da Validação", font=ctk.CTkFont(size=20, weight="bold"), text_color="#1f538d")
+        lbl_titulo.pack(pady=(20, 15))
+        
+        frame_stats = ctk.CTkFrame(resumo_win)
+        frame_stats.pack(pady=10, padx=20, fill="x")
+        
+        ctk.CTkLabel(frame_stats, text=f"Total de Linhas: {self.resultado_validacao['qtd_validada']}", font=ctk.CTkFont(weight="bold")).pack(pady=2)
+        ctk.CTkLabel(frame_stats, text=f"Quantidade de Avisos: {len(self.resultado_validacao['avisos'])}", text_color="#D68910", font=ctk.CTkFont(weight="bold")).pack(pady=2)
+        ctk.CTkLabel(frame_stats, text=f"Quantidade de Erros: {len(self.resultado_validacao['erros'])}", text_color="red", font=ctk.CTkFont(weight="bold")).pack(pady=2)
+        ctk.CTkLabel(frame_stats, text=f"Correções/Logs: {len(self.resultado_validacao['modificacoes'])}", text_color="green", font=ctk.CTkFont(weight="bold")).pack(pady=2)
+        
+        btn_avisos = ctk.CTkButton(resumo_win, text="Visualizar Avisos", command=lambda: self.abrir_detalhes("Avisos", self.resultado_validacao["avisos"]), fg_color="#F39C12", hover_color="#D68910")
+        btn_avisos.pack(pady=10)
+        
+        btn_erros = ctk.CTkButton(resumo_win, text="Visualizar Erros", command=lambda: self.abrir_detalhes("Erros", self.resultado_validacao["erros"]), fg_color="#C0392B", hover_color="#922B21")
+        btn_erros.pack(pady=5)
+        
+        btn_logs = ctk.CTkButton(resumo_win, text="Visualizar Modificações", command=lambda: self.abrir_detalhes("Modificações", self.resultado_validacao["modificacoes"]), fg_color="#27AE60", hover_color="#1E8449")
+        btn_logs.pack(pady=10)
+
+    def abrir_detalhes(self, tipo: str, dados: List[Tuple[int, str, str]]):
+        det_win = ctk.CTkToplevel(self)
+        det_win.title(f"Resumo de {tipo}")
+        det_win.geometry("600x450")
+        det_win.grab_set()
+        
+        lbl_titulo = ctk.CTkLabel(det_win, text=f"Resumo de {tipo}", font=ctk.CTkFont(size=18, weight="bold"))
+        lbl_titulo.pack(pady=(15, 10))
+        
+        scroll_frame = ctk.CTkScrollableFrame(det_win, width=540, height=300)
+        scroll_frame.pack(pady=5, padx=20, fill="both", expand=True)
+        
+        if not dados:
+            lbl_vazio = ctk.CTkLabel(scroll_frame, text=f"Nenhum {tipo.lower()} encontrado.")
+            lbl_vazio.pack(pady=20)
+        else:
+            from collections import defaultdict
+            grupos = defaultdict(list)
+            for linha, campo, msg in dados:
+                grupos[(campo, msg)].append((linha, campo, msg))
+                
+            for (campo, msg), itens in grupos.items():
+                item_frame = ctk.CTkFrame(scroll_frame, fg_color=("gray85", "gray20"))
+                item_frame.pack(fill="x", pady=5, padx=5)
+                
+                texto = f"{len(itens)} {tipo.lower()}(s) de {campo}: {msg}"
+                lbl = ctk.CTkLabel(item_frame, text=texto, justify="left", anchor="w", wraplength=430)
+                lbl.pack(side="left", padx=10, pady=10, fill="both", expand=True)
+                
+                # Command needs default argument capture for 'itens' in the loop
+                btn_view = ctk.CTkButton(item_frame, text="🔍", width=30, height=30, fg_color="transparent", hover_color=("gray75", "gray30"), text_color=("black", "white"), font=ctk.CTkFont(size=14), command=lambda it=itens: self.abrir_itens_especificos(tipo, it))
+                btn_view.pack(side="right", padx=(2, 5), pady=5)
+                
+                btn_fix = ctk.CTkButton(item_frame, text="🔧", width=30, height=30, fg_color="transparent", hover_color=("gray75", "gray30"), text_color=("black", "white"), font=ctk.CTkFont(size=14))
+                btn_fix.pack(side="right", padx=(5, 2), pady=5)
+        
+        def salvar_csv():
+            if not dados:
+                messagebox.showinfo("Vazio", "Não há dados para salvar.", parent=det_win)
+                return
+                
+            file_path = filedialog.asksaveasfilename(
+                parent=det_win,
+                defaultextension=".csv",
+                initialfile=f"relatorio_{tipo.lower()}.csv",
+                title=f"Salvar Relatório de {tipo}",
+                filetypes=[("CSV", "*.csv")]
+            )
+            if file_path:
+                gerar_relatorio_erros_csv(dados, Path(file_path))
+                messagebox.showinfo("Sucesso", f"Relatório de {tipo} salvo com sucesso!", parent=det_win)
+        
+        btn_salvar = ctk.CTkButton(det_win, text="Gerar .csv", command=salvar_csv)
+        btn_salvar.pack(pady=15)
+
+    def abrir_itens_especificos(self, tipo: str, itens: List[Tuple[int, str, str]]):
+        esp_win = ctk.CTkToplevel(self)
+        esp_win.title(f"Detalhamento Específico - {tipo}")
+        esp_win.geometry("600x450")
+        esp_win.grab_set()
+        
+        lbl_titulo = ctk.CTkLabel(esp_win, text="Itens Específicos", font=ctk.CTkFont(size=18, weight="bold"))
+        lbl_titulo.pack(pady=(15, 10))
+        
+        scroll_frame = ctk.CTkScrollableFrame(esp_win, width=540, height=350)
+        scroll_frame.pack(pady=5, padx=20, fill="both", expand=True)
+        
+        for linha, campo, msg in itens:
+            item_frame = ctk.CTkFrame(scroll_frame, fg_color=("gray85", "gray20"))
+            item_frame.pack(fill="x", pady=5, padx=5)
+            
+            texto = f"[Linha {linha}] - {campo}: {msg}"
+            lbl = ctk.CTkLabel(item_frame, text=texto, justify="left", anchor="w", wraplength=500)
+            lbl.pack(side="left", padx=10, pady=10, fill="both", expand=True)
 
 def main() -> None:
     app = ValidadorApp()

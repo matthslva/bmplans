@@ -1,4 +1,4 @@
-# BM Plans - Validador Fiscal
+# BM Plans - Validador Fiscal (v26.08.03)
 
 Um aplicativo desktop para validação fiscal construído com Python e [CustomTkinter](https://github.com/TomSchimansky/CustomTkinter). O sistema é responsável por ler arquivos fiscais, aplicar regras de validação e gerar relatórios com os resultados.
 
