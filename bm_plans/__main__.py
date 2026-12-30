@@ -7,6 +7,7 @@ import os
 import sys
 from datetime import date, datetime
 
+from bm_plans import __version__
 from bm_plans.correcao import (
     OpcoesCorrecaoLote,
     corrigir_em_lote,
@@ -47,6 +48,12 @@ def main(argv: list[str] | None = None) -> int:
         "arquivo",
         nargs="?",
         help="Caminho para o arquivo .csv de entrada (omita para abrir a interface gráfica).",
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"BM Plans v{__version__}",
+        help="Exibe a versão atual do BM Plans e encerra.",
     )
     parser.add_argument(
         "--gui",

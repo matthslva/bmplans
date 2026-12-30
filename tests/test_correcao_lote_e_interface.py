@@ -14,6 +14,7 @@ from bm_plans import (
     Gravidade,
     OpcoesCorrecaoLote,
     RegimeNormalTipo,
+    __version__,
     comparar_com_modelo,
     corrigir_em_lote,
     exportar_planilha_corrigida_csv,
@@ -409,7 +410,8 @@ class TestAssetsEInterface(unittest.TestCase):
         try:
             app.withdraw()
             app.update_idletasks()
-            self.assertIn("BM Plans", app.title())
+            self.assertEqual(__version__, "0.1.0")
+            self.assertIn(f"BM Plans v{__version__}", app.title())
             self.assertIn("Estruturais", app._cards_vars)
             self.assertIn("Fiscais", app._cards_vars)
             self.assertIn("Tributários", app._cards_vars)

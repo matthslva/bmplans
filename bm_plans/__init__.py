@@ -1,5 +1,7 @@
 """BM Plans — Validador de planilhas de classificação fiscal brasileira."""
 
+__version__ = "0.1.0"
+
 from bm_plans.correcao import (
     AlteracaoLote,
     OpcoesCorrecaoLote,
@@ -46,6 +48,7 @@ from bm_plans.validacao import (
 )
 
 __all__ = [
+    "__version__",
     "COLUNAS_RELATORIO",
     "CRT",
     "AlteracaoLote",

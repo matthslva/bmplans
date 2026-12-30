@@ -8,6 +8,7 @@ from datetime import date, datetime
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
+from bm_plans import __version__
 from bm_plans.correcao import (
     OpcoesCorrecaoLote,
     ResultadoComparacaoModelo,
@@ -85,7 +86,7 @@ class BMPlansApp(tk.Tk):
 
     def __init__(self) -> None:
         super().__init__()
-        self.title("BM Plans — Validador de Classificação Fiscal")
+        self.title(f"BM Plans v{__version__} — Validador de Classificação Fiscal")
         self.geometry("1180x760")
         self.minsize(980, 640)
         self.configure(bg=COR_FUNDO)
@@ -232,7 +233,7 @@ class BMPlansApp(tk.Tk):
         title_box.pack(side="left")
         tk.Label(
             title_box,
-            text="BM Plans",
+            text=f"BM Plans v{__version__}",
             font=("Segoe UI", 15, "bold"),
             bg=COR_SUPERFICIE,
             fg=COR_AZUL_PRIMARIO,
