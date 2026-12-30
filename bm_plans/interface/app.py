@@ -87,9 +87,8 @@ class BMPlansApp(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
         self.title(f"BM Plans v{__version__} — Validador de Classificação Fiscal")
-        self.geometry("1180x760")
-        self.minsize(980, 640)
         self.configure(bg=COR_FUNDO)
+        self._configurar_geometria()
 
         self._catalogo = carregar_catalogo(2026)
         self._importacao_cliente: ResultadoImportacao | None = None
@@ -104,10 +103,23 @@ class BMPlansApp(tk.Tk):
         )
         self._data_ref_atual: date = date(2026, 12, 30)
 
+        self._wrap_labels: list[tuple[tk.Widget, int]] = []
+        self._card_sub_labels: list[tk.Label] = []
         self._logo_photo: tk.PhotoImage | None = None
         self._configurar_icone()
         self._configurar_estilos()
         self._construir_layout()
+
+    def _configurar_geometria(self) -> None:
+        """Define tamanho inicial proporcional à resolução do monitor com minsize seguro."""
+        largura_tela = max(800, self.winfo_screenwidth())
+        altura_tela = max(600, self.winfo_screenheight())
+        largura = min(1180, max(760, int(largura_tela * 0.90)))
+        altura = min(760, max(540, int(altura_tela * 0.86)))
+        pos_x = max(0, (largura_tela - largura) // 2)
+        pos_y = max(0, (altura_tela - altura) // 2 - 20)
+        self.geometry(f"{largura}x{altura}+{pos_x}+{pos_y}")
+        self.minsize(min(760, largura_tela - 40), min(500, altura_tela - 60))
 
     def _configurar_icone(self) -> None:
         pasta_assets = _obter_pasta_assets()
@@ -258,13 +270,106 @@ class BMPlansApp(tk.Tk):
 
         tk.Frame(self, bg=COR_AZUL_PRIMARIO, height=2).pack(fill="x", side="top")
 
-        # Container principal
-        container = tk.Frame(self, bg=COR_FUNDO)
-        container.pack(fill="both", expand=True, padx=20, pady=14)
+        # Corpo principal rolável (Canvas + Scrollbar + Mouse Wheel)
+        body = tk.Frame(self, bg=COR_FUNDO)
+        body.pack(fill="both", expand=True)
+
+        self._main_canvas = tk.Canvas(
+            body,
+            bg=COR_FUNDO,
+            highlightthickness=0,
+            borderwidth=0,
+        )
+        self._main_vscroll = ttk.Scrollbar(
+            body, orient="vertical", command=self._main_canvas.yview
+        )
+        self._main_canvas.configure(yscrollcommand=self._main_vscroll.set)
+
+        self._main_vscroll.pack(side="right", fill="y")
+        self._main_canvas.pack(side="left", fill="both", expand=True)
+
+        self._scroll_container = tk.Frame(self._main_canvas, bg=COR_FUNDO)
+        self._canvas_window_id = self._main_canvas.create_window(
+            (0, 0), window=self._scroll_container, anchor="nw"
+        )
+
+        container = tk.Frame(self._scroll_container, bg=COR_FUNDO)
+        container.pack(fill="both", expand=True, padx=18, pady=12)
 
         self._construir_painel_arquivos(container)
         self._construir_cards_resumo(container)
         self._construir_abas(container)
+
+        self._scroll_container.bind("<Configure>", self._on_scroll_container_configure)
+        self._main_canvas.bind("<Configure>", self._on_canvas_configure)
+        self.bind_all("<MouseWheel>", self._on_mousewheel, add="+")
+        self.bind_all("<Button-4>", self._on_mousewheel, add="+")
+        self.bind_all("<Button-5>", self._on_mousewheel, add="+")
+
+    def _on_scroll_container_configure(self, _event: tk.Event[tk.Misc]) -> None:
+        self._atualizar_scrollregion()
+
+    def _on_canvas_configure(self, event: tk.Event[tk.Misc]) -> None:
+        largura = max(320, event.width)
+        self._main_canvas.itemconfigure(self._canvas_window_id, width=largura)
+        self._atualizar_wraplengths(largura)
+        self._atualizar_scrollregion(altura_viewport=event.height)
+
+    def _atualizar_scrollregion(self, altura_viewport: int | None = None) -> None:
+        if altura_viewport is None:
+            altura_viewport = self._main_canvas.winfo_height()
+        altura_req = self._scroll_container.winfo_reqheight()
+        if altura_viewport > 1:
+            altura_alvo = max(altura_req, altura_viewport)
+            self._main_canvas.itemconfigure(self._canvas_window_id, height=altura_alvo)
+        self._main_canvas.configure(scrollregion=self._main_canvas.bbox("all"))
+
+    def _atualizar_wraplengths(self, largura_canvas: int) -> None:
+        for widget, margem in self._wrap_labels:
+            wrap = max(240, largura_canvas - margem)
+            try:
+                widget.configure(wraplength=wrap)
+            except tk.TclError:
+                pass
+        wrap_card = max(120, (largura_canvas - 84) // 4 - 28)
+        for lbl in self._card_sub_labels:
+            try:
+                lbl.configure(wraplength=wrap_card)
+            except tk.TclError:
+                pass
+
+    def _widget_dentro_de(self, widget: tk.Misc | None, ancestral: tk.Misc) -> bool:
+        atual = widget
+        while atual is not None:
+            if atual is ancestral:
+                return True
+            atual = getattr(atual, "master", None)
+        return False
+
+    def _on_mousewheel(self, event: tk.Event[tk.Misc]) -> None:
+        # Mantém a rolagem nativa quando o cursor está sobre uma Treeview rolável
+        alvo = getattr(event, "widget", None)
+        for tree in (getattr(self, "_tree_erros", None), getattr(self, "_tree_lote", None)):
+            if tree is not None and self._widget_dentro_de(alvo, tree):
+                top, bottom = tree.yview()
+                if not (top <= 0.0 and bottom >= 1.0):
+                    return
+
+        top, bottom = self._main_canvas.yview()
+        if top <= 0.0 and bottom >= 1.0:
+            return
+
+        if getattr(event, "num", None) == 4:
+            delta = -1
+        elif getattr(event, "num", None) == 5:
+            delta = 1
+        else:
+            raw = getattr(event, "delta", 0)
+            if raw == 0:
+                return
+            delta = -1 if raw > 0 else 1
+
+        self._main_canvas.yview_scroll(delta * 3, "units")
 
     def _criar_card(self, parent: tk.Widget, **pack_kwargs: object) -> tk.Frame:
         borda = tk.Frame(parent, bg=COR_BORDA, padx=1, pady=1)
@@ -332,9 +437,11 @@ class BMPlansApp(tk.Tk):
             command=lambda: self._var_modelo.set(""),
         ).pack(side="left")
 
-        # Linha 3: CRT, Data de Referência e Botão Principal
+        # Linha 3: CRT, Data de Referência e Botão Principal (grid responsivo)
         row3 = tk.Frame(card, bg=COR_SUPERFICIE)
         row3.pack(fill="x")
+        row3.columnconfigure(1, weight=1)
+
         tk.Label(
             row3,
             text="Regime (CRT):",
@@ -343,14 +450,14 @@ class BMPlansApp(tk.Tk):
             bg=COR_SUPERFICIE,
             fg=COR_TEXTO,
             font=("Segoe UI", 9, "bold"),
-        ).pack(side="left")
+        ).grid(row=0, column=0, sticky="w")
         ttk.Combobox(
             row3,
             textvariable=self._var_crt,
             values=list(_OPCOES_CRT.keys()),
             state="readonly",
-            width=40,
-        ).pack(side="left", padx=(0, 16))
+            width=32,
+        ).grid(row=0, column=1, sticky="ew", padx=(0, 12))
 
         tk.Label(
             row3,
@@ -358,9 +465,9 @@ class BMPlansApp(tk.Tk):
             bg=COR_SUPERFICIE,
             fg=COR_TEXTO,
             font=("Segoe UI", 9, "bold"),
-        ).pack(side="left", padx=(0, 8))
-        ttk.Entry(row3, textvariable=self._var_data, width=14).pack(
-            side="left", padx=(0, 16)
+        ).grid(row=0, column=2, sticky="w", padx=(0, 6))
+        ttk.Entry(row3, textvariable=self._var_data, width=12).grid(
+            row=0, column=3, sticky="w", padx=(0, 12)
         )
 
         ttk.Button(
@@ -368,17 +475,19 @@ class BMPlansApp(tk.Tk):
             text="Validar Planilha",
             style="Primary.TButton",
             command=self._executar_validacao,
-        ).pack(side="right")
+        ).grid(row=0, column=4, sticky="e")
 
         self._lbl_modelo_info = tk.Label(
             card,
             textvariable=self._var_status_modelo,
             anchor="w",
+            justify="left",
             bg=COR_SUPERFICIE,
             fg=COR_AZUL_PRIMARIO,
             font=("Segoe UI", 9),
         )
         self._lbl_modelo_info.pack(fill="x", pady=(6, 0))
+        self._wrap_labels.append((self._lbl_modelo_info, 72))
 
     def _construir_cards_resumo(self, parent: tk.Widget) -> None:
         grid = tk.Frame(parent, bg=COR_FUNDO)
@@ -418,15 +527,19 @@ class BMPlansApp(tk.Tk):
                 textvariable=var_val,
                 bg=COR_SUPERFICIE,
                 fg=COR_TEXTO,
-                font=("Segoe UI", 14, "bold"),
+                font=("Segoe UI", 13, "bold"),
             ).pack(anchor="w", pady=(2, 2))
-            tk.Label(
+            lbl_sub = tk.Label(
                 interno,
                 textvariable=var_sub,
                 bg=COR_SUPERFICIE,
                 fg=COR_TEXTO_SUAVE,
                 font=("Segoe UI", 8),
-            ).pack(anchor="w")
+                justify="left",
+                anchor="w",
+            )
+            lbl_sub.pack(anchor="w", fill="x")
+            self._card_sub_labels.append(lbl_sub)
 
     def _construir_abas(self, parent: tk.Widget) -> None:
         self._notebook = ttk.Notebook(parent)
@@ -457,8 +570,8 @@ class BMPlansApp(tk.Tk):
             tk.Label(barra, text=rotulo, bg=COR_SUPERFICIE, fg=COR_TEXTO_SUAVE, font=("Segoe UI", 9)).pack(
                 side="left", padx=(0, 4)
             )
-            cb = ttk.Combobox(barra, textvariable=var, values=opcoes, state="readonly", width=13)
-            cb.pack(side="left", padx=(0, 12))
+            cb = ttk.Combobox(barra, textvariable=var, values=opcoes, state="readonly", width=11)
+            cb.pack(side="left", padx=(0, 10))
             cb.bind("<<ComboboxSelected>>", lambda _e: self._atualizar_tabela_erros())
 
         ttk.Button(
@@ -468,19 +581,23 @@ class BMPlansApp(tk.Tk):
             command=self._exportar_relatorio,
         ).pack(side="right")
 
-        tk.Label(
-            barra,
+        lbl_contagem = tk.Label(
+            parent,
             textvariable=self._var_contagem_tabela,
             bg=COR_SUPERFICIE,
             fg=COR_TEXTO_SUAVE,
             font=("Segoe UI", 9),
-        ).pack(side="right", padx=(0, 12))
+            anchor="w",
+            justify="left",
+        )
+        lbl_contagem.pack(fill="x", pady=(0, 6))
+        self._wrap_labels.append((lbl_contagem, 72))
 
         frame_tv = tk.Frame(parent, bg=COR_SUPERFICIE)
         frame_tv.pack(fill="both", expand=True)
 
         colunas = ("linha", "codigo", "categoria", "regra", "gravidade", "coluna", "valor", "mensagem", "sugestao")
-        self._tree_erros = ttk.Treeview(frame_tv, columns=colunas, show="headings")
+        self._tree_erros = ttk.Treeview(frame_tv, columns=colunas, show="headings", height=10)
         larguras = {
             "linha": 55,
             "codigo": 115,
@@ -577,7 +694,7 @@ class BMPlansApp(tk.Tk):
         )
 
         for titulo, descricao, var in opcoes_ui:
-            tk.Checkbutton(
+            chk = tk.Checkbutton(
                 opcoes_box,
                 text=titulo,
                 variable=var,
@@ -586,17 +703,26 @@ class BMPlansApp(tk.Tk):
                 fg=COR_TEXTO,
                 selectcolor=COR_SUPERFICIE,
                 font=("Segoe UI", 9, "bold"),
-            ).pack(anchor="w", pady=(2, 0))
-            tk.Label(
+                justify="left",
+                anchor="w",
+            )
+            chk.pack(anchor="w", fill="x", pady=(2, 0))
+            self._wrap_labels.append((chk, 110))
+
+            lbl_desc = tk.Label(
                 opcoes_box,
                 text=descricao,
                 bg=COR_AZUL_CLARO,
                 fg=COR_TEXTO_SUAVE,
                 font=("Segoe UI", 8),
-            ).pack(anchor="w", padx=(24, 0), pady=(0, 3))
+                justify="left",
+                anchor="w",
+            )
+            lbl_desc.pack(anchor="w", fill="x", padx=(24, 0), pady=(0, 3))
+            self._wrap_labels.append((lbl_desc, 130))
 
         acoes = tk.Frame(parent, bg=COR_SUPERFICIE)
-        acoes.pack(fill="x", pady=(0, 8))
+        acoes.pack(fill="x", pady=(0, 6))
 
         ttk.Button(
             acoes,
@@ -612,19 +738,23 @@ class BMPlansApp(tk.Tk):
             command=self._exportar_corrigida,
         ).pack(side="left")
 
-        tk.Label(
-            acoes,
+        lbl_resumo_lote = tk.Label(
+            parent,
             textvariable=self._var_resumo_lote,
             bg=COR_SUPERFICIE,
             fg=COR_TEXTO_SUAVE,
             font=("Segoe UI", 9),
-        ).pack(side="right")
+            anchor="w",
+            justify="left",
+        )
+        lbl_resumo_lote.pack(fill="x", pady=(0, 8))
+        self._wrap_labels.append((lbl_resumo_lote, 72))
 
         frame_tv = tk.Frame(parent, bg=COR_SUPERFICIE)
         frame_tv.pack(fill="both", expand=True)
 
         colunas = ("linha", "codigo", "coluna", "anterior", "novo", "motivo")
-        self._tree_lote = ttk.Treeview(frame_tv, columns=colunas, show="headings")
+        self._tree_lote = ttk.Treeview(frame_tv, columns=colunas, show="headings", height=8)
         larguras = {
             "linha": 60,
             "codigo": 130,
@@ -646,9 +776,11 @@ class BMPlansApp(tk.Tk):
             self._tree_lote.column(col, width=larguras[col], anchor="w")
 
         scroll_y = ttk.Scrollbar(frame_tv, orient="vertical", command=self._tree_lote.yview)
-        self._tree_lote.configure(yscrollcommand=scroll_y.set)
+        scroll_x = ttk.Scrollbar(frame_tv, orient="horizontal", command=self._tree_lote.xview)
+        self._tree_lote.configure(yscrollcommand=scroll_y.set, xscrollcommand=scroll_x.set)
         self._tree_lote.grid(row=0, column=0, sticky="nsew")
         scroll_y.grid(row=0, column=1, sticky="ns")
+        scroll_x.grid(row=1, column=0, sticky="ew")
         frame_tv.rowconfigure(0, weight=1)
         frame_tv.columnconfigure(0, weight=1)
 

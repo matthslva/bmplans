@@ -418,6 +418,16 @@ class TestAssetsEInterface(unittest.TestCase):
             self.assertFalse(app._opcoes_lote_atuais().preencher_aliquotas_pis_cofins)
             app._var_opt_aliquotas_pis_cofins.set(True)
             self.assertTrue(app._opcoes_lote_atuais().preencher_aliquotas_pis_cofins)
+
+            # Responsividade: minsize reduzido, canvas rolável e wraplength dinâmico
+            min_w, min_h = app.minsize()
+            self.assertLessEqual(min_w, 760)
+            self.assertLessEqual(min_h, 500)
+            self.assertIsNotNone(app._main_canvas)
+            self.assertGreater(len(app._wrap_labels), 0)
+            app._atualizar_wraplengths(800)
+            primeiro_lbl, margem = app._wrap_labels[0]
+            self.assertEqual(int(primeiro_lbl.cget("wraplength")), max(240, 800 - margem))
         finally:
             app.destroy()
 
