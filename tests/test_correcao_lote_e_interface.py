@@ -344,12 +344,14 @@ class TestRegraR006ECorrecaoLote(unittest.TestCase):
         self.assertEqual(l2["PISCREDITO"], "0,00")
         self.assertEqual(l2["COFINSCREDITO"], "0,00")
 
-        # DATACASH mantém ponto decimal
+        # DATACASH também exporta alíquotas PIS/COFINS com vírgula decimal (evita erro de float pt-BR)
         csv_dc = (
             ";".join(COLUNAS_DATACASH)
             + ";\n"
-            + "10;0010;PROD DC REAL;22030000;000;102;18;50;01;50;01;0;0;0;0;"
+            + "10;0010;PROD DC REAL;22030000;000;102;18;50;01;50;01;0.00;0.00;0.00;0.00;"
             + "1102;2102;5102;6102;0;GERAL;;000001;\n"
+            + "11;0011;PROD DC ISENTO;22030000;060;500;FF;70;04;70;04;0.00;0.00;0.00;0.00;"
+            + "1403;2403;5405;6403;104;GERAL;2200100;000001;\n"
         )
         imp_d = importar_texto_csv(csv_dc)
         corr_d = corrigir_em_lote(
@@ -364,10 +366,33 @@ class TestRegraR006ECorrecaoLote(unittest.TestCase):
             ),
         )
         vd = corr_d.linhas_corrigidas[0].valores
-        self.assertEqual(vd["PISDEBITO"], "1.65")
-        self.assertEqual(vd["COFINSDEBITO"], "7.60")
-        self.assertEqual(vd["PISCREDITO"], "1.65")
-        self.assertEqual(vd["COFINSCREDITO"], "7.60")
+        self.assertEqual(vd["PISDEBITO"], "1,65")
+        self.assertEqual(vd["COFINSDEBITO"], "7,60")
+        self.assertEqual(vd["PISCREDITO"], "1,65")
+        self.assertEqual(vd["COFINSCREDITO"], "7,60")
+
+        vd2 = corr_d.linhas_corrigidas[1].valores
+        self.assertEqual(vd2["PISDEBITO"], "0,00")
+        self.assertEqual(vd2["COFINSDEBITO"], "0,00")
+        self.assertEqual(vd2["PISCREDITO"], "0,00")
+        self.assertEqual(vd2["COFINSCREDITO"], "0,00")
+
+        # Mesmo com preencher_aliquotas_pis_cofins=False, DATACASH converte '0.00' para '0,00'
+        corr_d_virgula = corrigir_em_lote(
+            imp_d,
+            normalizar_importacao(imp_d),
+            crt=CRT.REGIME_NORMAL,
+            data_referencia=_DATA_REF,
+            opcoes=OpcoesCorrecaoLote(
+                aplicar_matriz_cfop_r006=False,
+                preencher_aliquotas_pis_cofins=False,
+            ),
+        )
+        vd_v = corr_d_virgula.linhas_corrigidas[0].valores
+        self.assertEqual(vd_v["PISDEBITO"], "0,00")
+        self.assertEqual(vd_v["COFINSDEBITO"], "0,00")
+        self.assertEqual(vd_v["PISCREDITO"], "0,00")
+        self.assertEqual(vd_v["COFINSCREDITO"], "0,00")
 
     def test_preenchimento_aliquotas_respeita_vigencia_r004(self) -> None:
         csv_bmweb = (

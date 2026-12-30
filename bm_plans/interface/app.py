@@ -687,8 +687,8 @@ class BMPlansApp(tk.Tk):
                 self._var_opt_aliquotas_pis_cofins,
             ),
             (
-                "Exportar alíquotas de PIS/COFINS com vírgula (,) no layout BMWEB",
-                "Converte ponto decimal em vírgula em PISCREDITO, COFINSCREDITO, PISDEBITO e COFINSDEBITO (ex.: 1.65 → 1,65).",
+                "Exportar alíquotas de PIS/COFINS com vírgula (,) (BMWEB e DATACASH)",
+                "Converte ponto decimal em vírgula em PISCREDITO, COFINSCREDITO, PISDEBITO e COFINSDEBITO (ex.: 0.00 → 0,00; 1.65 → 1,65).",
                 self._var_opt_virgula_bmweb,
             ),
         )

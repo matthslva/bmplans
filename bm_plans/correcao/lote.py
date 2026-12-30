@@ -256,10 +256,7 @@ def corrigir_em_lote(
     r004_vigente = cat.regra_vigente("R-004", data_referencia)
     r006_vigente = cat.regra_vigente("R-006", data_referencia)
     reg_por_linha = {reg.linha: reg for reg in normalizacao.registros}
-    usar_virgula = (
-        importacao.layout is LayoutOrigem.BMWEB
-        and opts.formatar_pis_cofins_virgula_bmweb
-    )
+    usar_virgula = opts.formatar_pis_cofins_virgula_bmweb
     rotulo_reg = _rotulo_regime(crt_enum, regime_enum)
 
     linhas_corrigidas: list[LinhaBruta] = []
@@ -368,10 +365,7 @@ def corrigir_em_lote(
                         )
                     )
 
-        if (
-            importacao.layout is LayoutOrigem.BMWEB
-            and opts.formatar_pis_cofins_virgula_bmweb
-        ):
+        if opts.formatar_pis_cofins_virgula_bmweb:
             for col in _COLUNAS_PIS_COFINS_ALIQ:
                 if col not in novos_valores:
                     continue
@@ -386,7 +380,7 @@ def corrigir_em_lote(
                             coluna=col,
                             valor_anterior=atual,
                             valor_novo=convertido,
-                            motivo="Formatação BMWEB: vírgula decimal em PIS/COFINS",
+                            motivo=f"Formatação {importacao.layout.value}: vírgula decimal em PIS/COFINS",
                         )
                     )
 
