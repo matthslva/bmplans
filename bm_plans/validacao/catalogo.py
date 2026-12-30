@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from dataclasses import dataclass
 from datetime import date
 from enum import Enum, IntEnum
@@ -10,7 +11,14 @@ from pathlib import Path
 
 from bm_plans.erros import BMPlansError
 
-_PASTA_TABELAS = Path(__file__).parent / "tabelas"
+
+def _obter_pasta_tabelas() -> Path:
+    base = getattr(sys, "_MEIPASS", None)
+    if base:
+        candidato = Path(base) / "bm_plans" / "validacao" / "tabelas"
+        if candidato.is_dir():
+            return candidato
+    return Path(__file__).parent / "tabelas"
 
 
 class CRT(IntEnum):
@@ -92,12 +100,13 @@ class CatalogoRegras:
 
 
 def _resolver_caminho_catalogo(origem: str | Path | int) -> Path:
+    pasta_tabelas = _obter_pasta_tabelas()
     if isinstance(origem, int):
-        return _PASTA_TABELAS / f"{origem}.json"
+        return pasta_tabelas / f"{origem}.json"
     caminho = Path(origem)
     if caminho.exists():
         return caminho
-    candidato = _PASTA_TABELAS / f"{origem}.json"
+    candidato = pasta_tabelas / f"{origem}.json"
     if candidato.exists():
         return candidato
     return caminho

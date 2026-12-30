@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import tkinter as tk
 from datetime import date, datetime
 from pathlib import Path
@@ -58,7 +59,13 @@ _OPCOES_CRT: dict[str, tuple[CRT, RegimeNormalTipo | None]] = {
     ),
 }
 
-_PASTA_ASSETS = Path(__file__).resolve().parents[2] / "assets"
+def _obter_pasta_assets() -> Path:
+    base = getattr(sys, "_MEIPASS", None)
+    if base:
+        candidato = Path(base) / "assets"
+        if candidato.is_dir():
+            return candidato
+    return Path(__file__).resolve().parents[2] / "assets"
 
 
 def _parse_data_br_ou_iso(texto: str) -> date:
@@ -102,8 +109,9 @@ class BMPlansApp(tk.Tk):
         self._construir_layout()
 
     def _configurar_icone(self) -> None:
-        ico_path = _PASTA_ASSETS / "logo.ico"
-        png_path = _PASTA_ASSETS / "logo.png"
+        pasta_assets = _obter_pasta_assets()
+        ico_path = pasta_assets / "logo.ico"
+        png_path = pasta_assets / "logo.png"
         if ico_path.is_file():
             try:
                 self.iconbitmap(str(ico_path))

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from datetime import date, datetime
 
@@ -32,6 +33,12 @@ def _parse_data_referencia(texto: str) -> date:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # Em executáveis --windowed no Windows, stdout/stderr podem ser None.
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
+
     parser = argparse.ArgumentParser(
         prog="bm_plans",
         description="Validador local de planilhas CSV de classificação fiscal (BMWEB e DATACASH).",
