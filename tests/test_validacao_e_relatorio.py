@@ -22,8 +22,10 @@ from bm_plans import (
     carregar_catalogo,
     exportar_relatorio_csv,
     exportar_relatorio_inconsistencias_csv,
+    exportar_relatorio_ncm_invalidos_csv,
     gerar_texto_relatorio_csv,
     gerar_texto_relatorio_inconsistencias_csv,
+    gerar_texto_relatorio_ncm_invalidos_csv,
     importar_csv,
     normalizar_importacao,
     validar_registros,
@@ -569,6 +571,44 @@ class TestRelatorioCSV(unittest.TestCase):
             self.assertEqual(rows[0]["ID"], "55")
             self.assertEqual(rows[0]["CÓDIGO"], "7890001")
             self.assertEqual(rows[0]["PRODUTO"], "'=CERVEJA PILSEN")
+            self.assertIn("NCM inválido", rows[0]["INCONSISTÊNCIA LOCALIZADA"])
+
+    def test_exportacao_relatorio_apenas_ncm_invalidos(self) -> None:
+        reg_ncm_inv = _registro_base(
+            id_registro="70",
+            codigo="7890070",
+            nome="PROD NCM INVALIDO",
+            ncm="99999999",
+            cest="123",
+            cclasstrib="200",
+        )
+        reg_ncm_ok = _registro_base(
+            linha=3,
+            id_registro="71",
+            codigo="7890071",
+            nome="PROD SO CFOP ERRO",
+            ncm="22030000",
+            cfop_entrada_interna="9999",
+        )
+        res = validar_registros(
+            _normalizacao_de(reg_ncm_inv, reg_ncm_ok),
+            crt=CRT.REGIME_NORMAL,
+            data_referencia=_DATA_VALIDA_FIM,
+        )
+        texto = gerar_texto_relatorio_ncm_invalidos_csv(res)
+        self.assertIn("ID;CÓDIGO;PRODUTO;INCONSISTÊNCIA LOCALIZADA", texto)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            saida = Path(tmpdir) / "ncm_invalidos.csv"
+            exportar_relatorio_ncm_invalidos_csv(res, saida)
+            with saida.open("r", encoding="utf-8-sig", newline="") as f:
+                rows = list(csv.DictReader(f, delimiter=";"))
+
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(tuple(rows[0].keys()), COLUNAS_RELATORIO_INCONSISTENCIAS)
+            self.assertEqual(rows[0]["ID"], "70")
+            self.assertEqual(rows[0]["CÓDIGO"], "7890070")
+            self.assertIn("CODIGONCM", rows[0]["INCONSISTÊNCIA LOCALIZADA"])
             self.assertIn("NCM inválido", rows[0]["INCONSISTÊNCIA LOCALIZADA"])
 
 

@@ -32,8 +32,10 @@ from bm_plans.relatorio import (
     COLUNAS_RELATORIO_INCONSISTENCIAS,
     exportar_relatorio_csv,
     exportar_relatorio_inconsistencias_csv,
+    exportar_relatorio_ncm_invalidos_csv,
     gerar_texto_relatorio_csv,
     gerar_texto_relatorio_inconsistencias_csv,
+    gerar_texto_relatorio_ncm_invalidos_csv,
     neutralizar_formula_csv,
 )
 from bm_plans.validacao import (
@@ -82,9 +84,11 @@ __all__ = [
     "exportar_planilha_corrigida_csv",
     "exportar_relatorio_csv",
     "exportar_relatorio_inconsistencias_csv",
+    "exportar_relatorio_ncm_invalidos_csv",
     "gerar_texto_planilha_corrigida_csv",
     "gerar_texto_relatorio_csv",
     "gerar_texto_relatorio_inconsistencias_csv",
+    "gerar_texto_relatorio_ncm_invalidos_csv",
     "importar_csv",
     "neutralizar_formula_csv",
     "normalizar_importacao",

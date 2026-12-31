@@ -480,8 +480,9 @@ class TestAssetsEInterface(unittest.TestCase):
             app._var_opt_aliquotas_pis_cofins.set(True)
             self.assertTrue(app._opcoes_lote_atuais().preencher_aliquotas_pis_cofins)
 
-            # Tela principal sem scroll externo e com janela de Configurações funcional
+            # Tela principal sem scroll externo e botão único de Configurações com engrenagem
             self.assertFalse(hasattr(app, "_main_canvas"))
+            self.assertIn("\u2699", app._btn_configuracoes.cget("text"))
             app._abrir_configuracoes()
             self.assertIsNotNone(app._janela_config)
             assert app._janela_config is not None

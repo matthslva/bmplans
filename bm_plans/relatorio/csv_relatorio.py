@@ -115,3 +115,42 @@ def exportar_relatorio_inconsistencias_csv(
     conteudo = gerar_texto_relatorio_inconsistencias_csv(resultado)
     destino.write_text(conteudo, encoding="utf-8-sig", newline="")
     return destino
+
+
+def gerar_texto_relatorio_ncm_invalidos_csv(resultado: ResultadoValidacao) -> str:
+    """Gera CSV (ID;CÓDIGO;PRODUTO;INCONSISTÊNCIA LOCALIZADA) filtrado apenas para NCMs inválidos/expirados."""
+    buffer = io.StringIO(newline="")
+    writer = csv.writer(buffer, delimiter=";", lineterminator="\n")
+    writer.writerow(COLUNAS_RELATORIO_INCONSISTENCIAS)
+
+    for erro in resultado.erros:
+        if erro.coluna != "CODIGONCM":
+            continue
+        id_valor = erro.id_registro or str(erro.linha)
+        detalhe_valor = f" (valor: '{erro.valor_encontrado}')" if erro.valor_encontrado else ""
+        inconsistencia = (
+            f"[{erro.id_regra} | {erro.gravidade.value} | {erro.coluna}] "
+            f"{erro.mensagem}{detalhe_valor}"
+        )
+        writer.writerow(
+            [
+                neutralizar_formula_csv(id_valor),
+                neutralizar_formula_csv(erro.codigo_produto),
+                neutralizar_formula_csv(erro.nome_produto),
+                neutralizar_formula_csv(inconsistencia),
+            ]
+        )
+
+    return buffer.getvalue()
+
+
+def exportar_relatorio_ncm_invalidos_csv(
+    resultado: ResultadoValidacao,
+    caminho_saida: str | Path,
+) -> Path:
+    """Exporta CSV filtrado apenas com inconsistências de NCM (inválido/expirado)."""
+    destino = Path(caminho_saida)
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    conteudo = gerar_texto_relatorio_ncm_invalidos_csv(resultado)
+    destino.write_text(conteudo, encoding="utf-8-sig", newline="")
+    return destino

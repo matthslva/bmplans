@@ -24,6 +24,7 @@ from bm_plans.normalizacao import normalizar_importacao
 from bm_plans.relatorio import (
     exportar_relatorio_csv,
     exportar_relatorio_inconsistencias_csv,
+    exportar_relatorio_ncm_invalidos_csv,
 )
 from bm_plans.validacao import (
     CRT,
@@ -277,6 +278,10 @@ class BMPlansApp(tk.Tk):
             command=self._exportar_inconsistencias,
         )
         menu_arquivo.add_command(
+            label="Exportar NCM Inválidos (.csv)...",
+            command=self._exportar_ncm_invalidos,
+        )
+        menu_arquivo.add_command(
             label="Exportar Relatório Técnico Completo (.csv)...",
             command=self._exportar_relatorio,
         )
@@ -331,12 +336,13 @@ class BMPlansApp(tk.Tk):
         right_box = tk.Frame(header_inner, bg=COR_SUPERFICIE)
         right_box.pack(side="right", pady=4)
 
-        ttk.Button(
+        self._btn_configuracoes = ttk.Button(
             right_box,
-            text="Configurações",
+            text="\u2699 Configurações",
             style="Secondary.TButton",
             command=self._abrir_configuracoes,
-        ).pack(side="right", padx=(8, 0))
+        )
+        self._btn_configuracoes.pack(side="right", padx=(8, 0))
 
         ibpt_tag = f" • IBPT {self._catalogo.ibpt_versao}" if self._catalogo.ibpt_versao else ""
         tk.Label(
@@ -588,6 +594,13 @@ class BMPlansApp(tk.Tk):
 
         ttk.Button(
             barra,
+            text="Exportar NCM Inválidos (.csv)",
+            style="Secondary.TButton",
+            command=self._exportar_ncm_invalidos,
+        ).pack(side="right", padx=(6, 0))
+
+        ttk.Button(
+            barra,
             text="Exportar Inconsistências (.csv)",
             style="Primary.TButton",
             command=self._exportar_inconsistencias,
@@ -661,13 +674,6 @@ class BMPlansApp(tk.Tk):
 
         acoes = tk.Frame(barra_topo, bg=COR_AZUL_CLARO)
         acoes.pack(fill="x")
-
-        ttk.Button(
-            acoes,
-            text="Configurar Parâmetros...",
-            style="Secondary.TButton",
-            command=self._abrir_configuracoes,
-        ).pack(side="left", padx=(0, 8))
 
         ttk.Button(
             acoes,
@@ -1120,6 +1126,36 @@ class BMPlansApp(tk.Tk):
         messagebox.showinfo(
             "BM Plans",
             f"Relatório de inconsistências exportado com sucesso ({len(self._validacao.erros)} apontamentos):\n{caminho_salvo}",
+        )
+
+    def _exportar_ncm_invalidos(self) -> None:
+        if self._validacao is None or self._importacao_cliente is None:
+            messagebox.showwarning("BM Plans", "Valide uma planilha primeiro.")
+            return
+
+        total_ncm = sum(1 for e in self._validacao.erros if e.coluna == "CODIGONCM")
+        if total_ncm == 0:
+            messagebox.showinfo(
+                "BM Plans",
+                "Nenhuma inconsistência de NCM foi localizada na validação atual.",
+            )
+            return
+
+        origem = Path(self._importacao_cliente.caminho_arquivo)
+        sugestao = f"{origem.stem}_ncm_invalidos.csv"
+        destino = filedialog.asksaveasfilename(
+            title="Salvar Relatório de NCM Inválidos (.csv)",
+            initialfile=sugestao,
+            defaultextension=".csv",
+            filetypes=[("Arquivos CSV", "*.csv")],
+        )
+        if not destino:
+            return
+
+        caminho_salvo = exportar_relatorio_ncm_invalidos_csv(self._validacao, destino)
+        messagebox.showinfo(
+            "BM Plans",
+            f"Relatório de NCM inválidos exportado com sucesso ({total_ncm} apontamentos):\n{caminho_salvo}",
         )
 
     def _exportar_relatorio(self) -> None:
