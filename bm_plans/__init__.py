@@ -1,6 +1,6 @@
 """BM Plans — Validador de planilhas de classificação fiscal brasileira."""
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 from bm_plans.correcao import (
     AlteracaoLote,
@@ -29,8 +29,11 @@ from bm_plans.modelos import (
 from bm_plans.normalizacao import normalizar_importacao
 from bm_plans.relatorio import (
     COLUNAS_RELATORIO,
+    COLUNAS_RELATORIO_INCONSISTENCIAS,
     exportar_relatorio_csv,
+    exportar_relatorio_inconsistencias_csv,
     gerar_texto_relatorio_csv,
+    gerar_texto_relatorio_inconsistencias_csv,
     neutralizar_formula_csv,
 )
 from bm_plans.validacao import (
@@ -50,6 +53,7 @@ from bm_plans.validacao import (
 __all__ = [
     "__version__",
     "COLUNAS_RELATORIO",
+    "COLUNAS_RELATORIO_INCONSISTENCIAS",
     "CRT",
     "AlteracaoLote",
     "ArquivoInvalidoError",
@@ -77,8 +81,10 @@ __all__ = [
     "corrigir_em_lote",
     "exportar_planilha_corrigida_csv",
     "exportar_relatorio_csv",
+    "exportar_relatorio_inconsistencias_csv",
     "gerar_texto_planilha_corrigida_csv",
     "gerar_texto_relatorio_csv",
+    "gerar_texto_relatorio_inconsistencias_csv",
     "importar_csv",
     "neutralizar_formula_csv",
     "normalizar_importacao",

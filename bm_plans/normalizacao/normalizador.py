@@ -16,6 +16,7 @@ from bm_plans.normalizacao.conversores import (
     normalizar_aliq_ecf,
     normalizar_codigo_texto,
     normalizar_decimal,
+    normalizar_icms_venda,
     normalizar_origem_e_cst,
     normalizar_texto,
 )
@@ -59,7 +60,17 @@ def normalizar_linha(
     icms_situacao_ecf: str | None = None
 
     if layout is LayoutOrigem.BMWEB:
-        aliquota_icms = _obter_decimal(v, "ICMSVENDA", linha.numero_linha, erros)
+        bruto_icms = v.get("ICMSVENDA")
+        aliquota_icms, msg_icms = normalizar_icms_venda(bruto_icms)
+        if msg_icms is not None:
+            erros.append(
+                ErroNormalizacao(
+                    linha=linha.numero_linha,
+                    coluna="ICMSVENDA",
+                    valor_encontrado=bruto_icms or "",
+                    mensagem=msg_icms,
+                )
+            )
     else:
         bruto_ecf = v.get("ALIQECF")
         aliquota_icms, icms_situacao_ecf, msg_ecf = normalizar_aliq_ecf(bruto_ecf)

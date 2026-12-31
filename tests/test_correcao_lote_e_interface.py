@@ -415,6 +415,34 @@ class TestRegraR006ECorrecaoLote(unittest.TestCase):
         )
         self.assertEqual(corr.linhas_corrigidas[0].valores["PISDEBITO"], "0,00")
 
+    def test_preenchimento_automatico_cfop_via_csosn_com_cfops_vazios(self) -> None:
+        csv_bmweb = (
+            ";".join(COLUNAS_BMWEB)
+            + "\n"
+            + "1;0001;PROD CSOSN 102;22030000;;0;;102;20,5;70;49;70;49;"
+            + ";;;;GERAL;FAM;SEC;0;0;0;0;000001\n"
+            + "2;0002;PROD CSOSN 500;22030000;;0;;500;0.00;70;49;70;49;"
+            + ";;;;GERAL;FAM;SEC;0;0;0;0;000001\n"
+        )
+        imp = importar_texto_csv(csv_bmweb)
+        norm = normalizar_importacao(imp)
+
+        # CRT 1 (Simples Nacional) e também fallback em CRT 3 quando CST está vazio
+        for crt in (CRT.SIMPLES_NACIONAL, CRT.REGIME_NORMAL):
+            corr = corrigir_em_lote(imp, norm, crt=crt, data_referencia=_DATA_REF)
+            l1 = corr.linhas_corrigidas[0].valores
+            self.assertEqual(l1["CFOPEI"], "1102")
+            self.assertEqual(l1["CFOPEE"], "2102")
+            self.assertEqual(l1["CFOPSI"], "5102")
+            self.assertEqual(l1["CFOPSE"], "6102")
+            self.assertEqual(l1["ICMSVENDA"], "20.50")
+
+            l2 = corr.linhas_corrigidas[1].valores
+            self.assertEqual(l2["CFOPEI"], "1403")
+            self.assertEqual(l2["CFOPEE"], "2403")
+            self.assertEqual(l2["CFOPSI"], "5405")
+            self.assertEqual(l2["CFOPSE"], "6403")
+
 
 class TestAssetsEInterface(unittest.TestCase):
     def test_icones_gerados_a_partir_da_logo(self) -> None:
@@ -426,6 +454,13 @@ class TestAssetsEInterface(unittest.TestCase):
     def test_instancia_interface_tkinter_sem_erros(self) -> None:
         import tkinter as tk
         from bm_plans.interface import BMPlansApp
+        from bm_plans.interface.app import COR_ERRO, COR_LARANJA, COR_ROXO, COR_SUCESSO, cor_visor_card
+
+        # Cores dos visores de cards por categoria e severidade
+        self.assertEqual(cor_visor_card("Estruturais", 2, 0), COR_ERRO)
+        self.assertEqual(cor_visor_card("Fiscais", 1, 0), COR_LARANJA)
+        self.assertEqual(cor_visor_card("Tributários", 3, 1), COR_ROXO)
+        self.assertEqual(cor_visor_card("Estruturais", 0, 0), COR_SUCESSO)
 
         try:
             app = BMPlansApp()
@@ -435,24 +470,23 @@ class TestAssetsEInterface(unittest.TestCase):
         try:
             app.withdraw()
             app.update_idletasks()
-            self.assertEqual(__version__, "0.1.0")
+            self.assertEqual(__version__, "0.2.0")
             self.assertIn(f"BM Plans v{__version__}", app.title())
             self.assertIn("Estruturais", app._cards_vars)
             self.assertIn("Fiscais", app._cards_vars)
             self.assertIn("Tributários", app._cards_vars)
+            self.assertIn("Estruturais", app._cards_val_labels)
             self.assertFalse(app._opcoes_lote_atuais().preencher_aliquotas_pis_cofins)
             app._var_opt_aliquotas_pis_cofins.set(True)
             self.assertTrue(app._opcoes_lote_atuais().preencher_aliquotas_pis_cofins)
 
-            # Responsividade: minsize reduzido, canvas rolável e wraplength dinâmico
-            min_w, min_h = app.minsize()
-            self.assertLessEqual(min_w, 760)
-            self.assertLessEqual(min_h, 500)
-            self.assertIsNotNone(app._main_canvas)
-            self.assertGreater(len(app._wrap_labels), 0)
-            app._atualizar_wraplengths(800)
-            primeiro_lbl, margem = app._wrap_labels[0]
-            self.assertEqual(int(primeiro_lbl.cget("wraplength")), max(240, 800 - margem))
+            # Tela principal sem scroll externo e com janela de Configurações funcional
+            self.assertFalse(hasattr(app, "_main_canvas"))
+            app._abrir_configuracoes()
+            self.assertIsNotNone(app._janela_config)
+            assert app._janela_config is not None
+            self.assertTrue(app._janela_config.winfo_exists())
+            app._janela_config.destroy()
         finally:
             app.destroy()
 

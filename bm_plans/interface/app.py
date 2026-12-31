@@ -21,7 +21,10 @@ from bm_plans.erros import BMPlansError
 from bm_plans.importacao import importar_csv
 from bm_plans.modelos import ResultadoImportacao, ResultadoNormalizacao
 from bm_plans.normalizacao import normalizar_importacao
-from bm_plans.relatorio import exportar_relatorio_csv
+from bm_plans.relatorio import (
+    exportar_relatorio_csv,
+    exportar_relatorio_inconsistencias_csv,
+)
 from bm_plans.validacao import (
     CRT,
     CategoriaApontamento,
@@ -43,9 +46,21 @@ COR_BORDA = "#D6E2EE"
 COR_TEXTO = "#0F2942"
 COR_TEXTO_SUAVE = "#51667B"
 COR_ERRO = "#C62828"
+COR_LARANJA = "#D97706"
+COR_LARANJA_ALERTA = "#EA580C"
+COR_ROXO = "#7C3AED"
+COR_AZUL_INFO = "#0284C7"
 COR_ALERTA = "#B26A00"
 COR_SUCESSO = "#1B7A43"
 COR_ZEBRA = "#F8FBFF"
+
+# Cores dos visores de quantidade por categoria e severidade: (cor_erro, cor_alerta, cor_zero)
+_CORES_CARD_CATEGORIA: dict[str, tuple[str, str, str]] = {
+    "Estruturais": (COR_ERRO, COR_LARANJA_ALERTA, COR_SUCESSO),
+    "Fiscais": (COR_LARANJA, COR_AZUL_INFO, COR_SUCESSO),
+    "Tributários": (COR_ROXO, COR_ALERTA, COR_SUCESSO),
+    "geral": (COR_ERRO, COR_ALERTA, COR_SUCESSO),
+}
 
 _OPCOES_CRT: dict[str, tuple[CRT, RegimeNormalTipo | None]] = {
     "1 - Simples Nacional": (CRT.SIMPLES_NACIONAL, None),
@@ -59,6 +74,7 @@ _OPCOES_CRT: dict[str, tuple[CRT, RegimeNormalTipo | None]] = {
         RegimeNormalTipo.LUCRO_REAL,
     ),
 }
+
 
 def _obter_pasta_assets() -> Path:
     base = getattr(sys, "_MEIPASS", None)
@@ -81,8 +97,20 @@ def _parse_data_br_ou_iso(texto: str) -> date:
     )
 
 
+def cor_visor_card(categoria: str, erros: int, alertas: int) -> str:
+    """Retorna a cor hexadecimal do visor numérico conforme categoria e severidade."""
+    cor_erro, cor_alerta, cor_zero = _CORES_CARD_CATEGORIA.get(
+        categoria, (COR_ERRO, COR_ALERTA, COR_SUCESSO)
+    )
+    if erros > 0:
+        return cor_erro
+    if alertas > 0:
+        return cor_alerta
+    return cor_zero
+
+
 class BMPlansApp(tk.Tk):
-    """Janela principal do validador e corretor fiscal BM Plans."""
+    """Janela principal do validador e corretor fiscal BM Plans (layout compacto sem scroll)."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -103,19 +131,33 @@ class BMPlansApp(tk.Tk):
         )
         self._data_ref_atual: date = date(2026, 12, 30)
 
+        # Variáveis de configuração de correção em lote (editáveis via janela Configurações)
+        self._var_opt_r006 = tk.BooleanVar(value=True)
+        self._var_opt_especificas = tk.BooleanVar(value=False)
+        self._var_opt_6404 = tk.BooleanVar(value=False)
+        self._var_opt_zeros_esq = tk.BooleanVar(value=True)
+        self._var_opt_aliquotas_pis_cofins = tk.BooleanVar(value=False)
+        self._var_opt_virgula_bmweb = tk.BooleanVar(value=True)
+        self._var_resumo_opcoes = tk.StringVar(value="")
+
+        self._janela_config: tk.Toplevel | None = None
         self._wrap_labels: list[tuple[tk.Widget, int]] = []
         self._card_sub_labels: list[tk.Label] = []
+        self._cards_val_labels: dict[str, tk.Label] = {}
         self._logo_photo: tk.PhotoImage | None = None
+
         self._configurar_icone()
         self._configurar_estilos()
+        self._construir_menu()
         self._construir_layout()
+        self._atualizar_resumo_opcoes()
 
     def _configurar_geometria(self) -> None:
-        """Define tamanho inicial proporcional à resolução do monitor com minsize seguro."""
+        """Define tamanho inicial proporcional à resolução do monitor sem exigir scroll."""
         largura_tela = max(800, self.winfo_screenwidth())
         altura_tela = max(600, self.winfo_screenheight())
-        largura = min(1180, max(760, int(largura_tela * 0.90)))
-        altura = min(760, max(540, int(altura_tela * 0.86)))
+        largura = min(1200, max(820, int(largura_tela * 0.90)))
+        altura = min(740, max(560, int(altura_tela * 0.86)))
         pos_x = max(0, (largura_tela - largura) // 2)
         pos_y = max(0, (altura_tela - altura) // 2 - 20)
         self.geometry(f"{largura}x{altura}+{pos_x}+{pos_y}")
@@ -134,7 +176,7 @@ class BMPlansApp(tk.Tk):
             try:
                 from PIL import Image, ImageTk  # type: ignore[import-not-found]
 
-                img_icon = Image.open(png_path).resize((40, 40), Image.Resampling.LANCZOS)
+                img_icon = Image.open(png_path).resize((34, 34), Image.Resampling.LANCZOS)
                 self._logo_photo = ImageTk.PhotoImage(img_icon)
                 self.iconphoto(False, self._logo_photo)
             except Exception:
@@ -147,7 +189,7 @@ class BMPlansApp(tk.Tk):
         except tk.TclError:
             pass
 
-        style.configure(".", font=("Segoe UI", 10), background=COR_FUNDO, foreground=COR_TEXTO)
+        style.configure(".", font=("Segoe UI", 9), background=COR_FUNDO, foreground=COR_TEXTO)
         style.configure("Card.TFrame", background=COR_SUPERFICIE)
         style.configure("Bg.TFrame", background=COR_FUNDO)
         style.configure("CardLabel.TLabel", background=COR_SUPERFICIE, foreground=COR_TEXTO)
@@ -155,14 +197,14 @@ class BMPlansApp(tk.Tk):
             "CardMuted.TLabel",
             background=COR_SUPERFICIE,
             foreground=COR_TEXTO_SUAVE,
-            font=("Segoe UI", 9),
+            font=("Segoe UI", 8),
         )
         style.configure(
             "Primary.TButton",
             background=COR_AZUL_PRIMARIO,
             foreground="#FFFFFF",
-            font=("Segoe UI", 10, "bold"),
-            padding=(16, 8),
+            font=("Segoe UI", 9, "bold"),
+            padding=(14, 6),
             borderwidth=0,
         )
         style.map(
@@ -175,18 +217,12 @@ class BMPlansApp(tk.Tk):
             background=COR_AZUL_CLARO,
             foreground=COR_AZUL_PRIMARIO,
             font=("Segoe UI", 9, "bold"),
-            padding=(12, 6),
+            padding=(10, 5),
             borderwidth=0,
         )
         style.map(
             "Secondary.TButton",
             background=[("active", "#D6E9F8")],
-        )
-        style.configure(
-            "Card.TCheckbutton",
-            background=COR_SUPERFICIE,
-            foreground=COR_TEXTO,
-            font=("Segoe UI", 10),
         )
         style.configure(
             "TNotebook",
@@ -197,8 +233,8 @@ class BMPlansApp(tk.Tk):
             "TNotebook.Tab",
             background="#E6EEF6",
             foreground=COR_TEXTO_SUAVE,
-            padding=(16, 8),
-            font=("Segoe UI", 10, "bold"),
+            padding=(14, 6),
+            font=("Segoe UI", 9, "bold"),
         )
         style.map(
             "TNotebook.Tab",
@@ -210,7 +246,7 @@ class BMPlansApp(tk.Tk):
             background=COR_SUPERFICIE,
             fieldbackground=COR_SUPERFICIE,
             foreground=COR_TEXTO,
-            rowheight=26,
+            rowheight=24,
             borderwidth=0,
             font=("Segoe UI", 9),
         )
@@ -227,18 +263,52 @@ class BMPlansApp(tk.Tk):
             foreground=[("selected", COR_TEXTO)],
         )
 
+    def _construir_menu(self) -> None:
+        menubar = tk.Menu(self)
+
+        menu_arquivo = tk.Menu(menubar, tearoff=0)
+        menu_arquivo.add_command(label="Selecionar Planilha do Cliente...", command=self._selecionar_cliente)
+        menu_arquivo.add_command(label="Selecionar Planilha Modelo (opcional)...", command=self._selecionar_modelo)
+        menu_arquivo.add_separator()
+        menu_arquivo.add_command(label="Validar Planilha", command=self._executar_validacao)
+        menu_arquivo.add_separator()
+        menu_arquivo.add_command(
+            label="Exportar Inconsistências (ID, Código, Produto)...",
+            command=self._exportar_inconsistencias,
+        )
+        menu_arquivo.add_command(
+            label="Exportar Relatório Técnico Completo (.csv)...",
+            command=self._exportar_relatorio,
+        )
+        menu_arquivo.add_command(
+            label="Exportar Planilha Corrigida (.csv)...",
+            command=self._exportar_corrigida,
+        )
+        menu_arquivo.add_separator()
+        menu_arquivo.add_command(label="Sair", command=self.destroy)
+        menubar.add_cascade(label="Arquivo", menu=menu_arquivo)
+
+        menu_config = tk.Menu(menubar, tearoff=0)
+        menu_config.add_command(
+            label="Parâmetros de Correção em Lote...",
+            command=self._abrir_configuracoes,
+        )
+        menubar.add_cascade(label="Configurações", menu=menu_config)
+
+        self.config(menu=menubar)
+
     def _construir_layout(self) -> None:
-        # 1. Cabeçalho superior (Branco + linha azul)
-        header = tk.Frame(self, bg=COR_SUPERFICIE, height=68)
+        # 1. Cabeçalho superior compacto (Branco + linha azul)
+        header = tk.Frame(self, bg=COR_SUPERFICIE, height=54)
         header.pack(fill="x", side="top")
         header.pack_propagate(False)
 
         header_inner = tk.Frame(header, bg=COR_SUPERFICIE)
-        header_inner.pack(fill="both", expand=True, padx=20, pady=10)
+        header_inner.pack(fill="both", expand=True, padx=16, pady=6)
 
         if self._logo_photo is not None:
             tk.Label(header_inner, image=self._logo_photo, bg=COR_SUPERFICIE).pack(
-                side="left", padx=(0, 12)
+                side="left", padx=(0, 10)
             )
 
         title_box = tk.Frame(header_inner, bg=COR_SUPERFICIE)
@@ -246,140 +316,77 @@ class BMPlansApp(tk.Tk):
         tk.Label(
             title_box,
             text=f"BM Plans v{__version__}",
-            font=("Segoe UI", 15, "bold"),
+            font=("Segoe UI", 13, "bold"),
             bg=COR_SUPERFICIE,
             fg=COR_AZUL_PRIMARIO,
         ).pack(anchor="w")
         tk.Label(
             title_box,
             text="Validador e Corretor de Classificação Fiscal • BMWEB & DATACASH",
-            font=("Segoe UI", 9),
+            font=("Segoe UI", 8),
             bg=COR_SUPERFICIE,
             fg=COR_TEXTO_SUAVE,
         ).pack(anchor="w")
 
+        right_box = tk.Frame(header_inner, bg=COR_SUPERFICIE)
+        right_box.pack(side="right", pady=4)
+
+        ttk.Button(
+            right_box,
+            text="Configurações",
+            style="Secondary.TButton",
+            command=self._abrir_configuracoes,
+        ).pack(side="right", padx=(8, 0))
+
+        ibpt_tag = f" • IBPT {self._catalogo.ibpt_versao}" if self._catalogo.ibpt_versao else ""
         tk.Label(
-            header_inner,
-            text=f"Regras v{self._catalogo.versao}",
-            font=("Segoe UI", 9, "bold"),
+            right_box,
+            text=f"Regras v{self._catalogo.versao}{ibpt_tag}",
+            font=("Segoe UI", 8, "bold"),
             bg=COR_AZUL_CLARO,
             fg=COR_AZUL_PRIMARIO,
-            padx=12,
+            padx=10,
             pady=4,
-        ).pack(side="right", pady=8)
+        ).pack(side="right")
 
         tk.Frame(self, bg=COR_AZUL_PRIMARIO, height=2).pack(fill="x", side="top")
 
-        # Corpo principal rolável (Canvas + Scrollbar + Mouse Wheel)
-        body = tk.Frame(self, bg=COR_FUNDO)
-        body.pack(fill="both", expand=True)
+        # 2. Corpo principal direto (sem scroll externo — cabe na tela inteira)
+        self._main_container = tk.Frame(self, bg=COR_FUNDO)
+        self._main_container.pack(fill="both", expand=True, padx=14, pady=10)
 
-        self._main_canvas = tk.Canvas(
-            body,
-            bg=COR_FUNDO,
-            highlightthickness=0,
-            borderwidth=0,
-        )
-        self._main_vscroll = ttk.Scrollbar(
-            body, orient="vertical", command=self._main_canvas.yview
-        )
-        self._main_canvas.configure(yscrollcommand=self._main_vscroll.set)
+        self._construir_painel_arquivos(self._main_container)
+        self._construir_cards_resumo(self._main_container)
+        self._construir_abas(self._main_container)
 
-        self._main_vscroll.pack(side="right", fill="y")
-        self._main_canvas.pack(side="left", fill="both", expand=True)
+        self._main_container.bind("<Configure>", self._on_container_configure)
 
-        self._scroll_container = tk.Frame(self._main_canvas, bg=COR_FUNDO)
-        self._canvas_window_id = self._main_canvas.create_window(
-            (0, 0), window=self._scroll_container, anchor="nw"
-        )
+    def _on_container_configure(self, event: tk.Event[tk.Misc]) -> None:
+        self._atualizar_wraplengths(max(320, event.width))
 
-        container = tk.Frame(self._scroll_container, bg=COR_FUNDO)
-        container.pack(fill="both", expand=True, padx=18, pady=12)
-
-        self._construir_painel_arquivos(container)
-        self._construir_cards_resumo(container)
-        self._construir_abas(container)
-
-        self._scroll_container.bind("<Configure>", self._on_scroll_container_configure)
-        self._main_canvas.bind("<Configure>", self._on_canvas_configure)
-        self.bind_all("<MouseWheel>", self._on_mousewheel, add="+")
-        self.bind_all("<Button-4>", self._on_mousewheel, add="+")
-        self.bind_all("<Button-5>", self._on_mousewheel, add="+")
-
-    def _on_scroll_container_configure(self, _event: tk.Event[tk.Misc]) -> None:
-        self._atualizar_scrollregion()
-
-    def _on_canvas_configure(self, event: tk.Event[tk.Misc]) -> None:
-        largura = max(320, event.width)
-        self._main_canvas.itemconfigure(self._canvas_window_id, width=largura)
-        self._atualizar_wraplengths(largura)
-        self._atualizar_scrollregion(altura_viewport=event.height)
-
-    def _atualizar_scrollregion(self, altura_viewport: int | None = None) -> None:
-        if altura_viewport is None:
-            altura_viewport = self._main_canvas.winfo_height()
-        altura_req = self._scroll_container.winfo_reqheight()
-        if altura_viewport > 1:
-            altura_alvo = max(altura_req, altura_viewport)
-            self._main_canvas.itemconfigure(self._canvas_window_id, height=altura_alvo)
-        self._main_canvas.configure(scrollregion=self._main_canvas.bbox("all"))
-
-    def _atualizar_wraplengths(self, largura_canvas: int) -> None:
+    def _atualizar_wraplengths(self, largura: int) -> None:
         for widget, margem in self._wrap_labels:
-            wrap = max(240, largura_canvas - margem)
+            wrap = max(240, largura - margem)
             try:
                 widget.configure(wraplength=wrap)
             except tk.TclError:
                 pass
-        wrap_card = max(120, (largura_canvas - 84) // 4 - 28)
+        wrap_card = max(120, (largura - 64) // 4 - 24)
         for lbl in self._card_sub_labels:
             try:
                 lbl.configure(wraplength=wrap_card)
             except tk.TclError:
                 pass
 
-    def _widget_dentro_de(self, widget: tk.Misc | None, ancestral: tk.Misc) -> bool:
-        atual = widget
-        while atual is not None:
-            if atual is ancestral:
-                return True
-            atual = getattr(atual, "master", None)
-        return False
-
-    def _on_mousewheel(self, event: tk.Event[tk.Misc]) -> None:
-        # Mantém a rolagem nativa quando o cursor está sobre uma Treeview rolável
-        alvo = getattr(event, "widget", None)
-        for tree in (getattr(self, "_tree_erros", None), getattr(self, "_tree_lote", None)):
-            if tree is not None and self._widget_dentro_de(alvo, tree):
-                top, bottom = tree.yview()
-                if not (top <= 0.0 and bottom >= 1.0):
-                    return
-
-        top, bottom = self._main_canvas.yview()
-        if top <= 0.0 and bottom >= 1.0:
-            return
-
-        if getattr(event, "num", None) == 4:
-            delta = -1
-        elif getattr(event, "num", None) == 5:
-            delta = 1
-        else:
-            raw = getattr(event, "delta", 0)
-            if raw == 0:
-                return
-            delta = -1 if raw > 0 else 1
-
-        self._main_canvas.yview_scroll(delta * 3, "units")
-
     def _criar_card(self, parent: tk.Widget, **pack_kwargs: object) -> tk.Frame:
         borda = tk.Frame(parent, bg=COR_BORDA, padx=1, pady=1)
         borda.pack(**pack_kwargs)  # type: ignore[arg-type]
-        card = tk.Frame(borda, bg=COR_SUPERFICIE, padx=16, pady=12)
+        card = tk.Frame(borda, bg=COR_SUPERFICIE, padx=12, pady=8)
         card.pack(fill="both", expand=True)
         return card
 
     def _construir_painel_arquivos(self, parent: tk.Widget) -> None:
-        card = self._criar_card(parent, fill="x", pady=(0, 12))
+        card = self._criar_card(parent, fill="x", pady=(0, 8))
 
         self._var_cliente = tk.StringVar()
         self._var_modelo = tk.StringVar()
@@ -387,91 +394,86 @@ class BMPlansApp(tk.Tk):
         self._var_data = tk.StringVar(value="30/12/2026")
         self._var_status_modelo = tk.StringVar(value="")
 
-        # Linha 1: Planilha do Cliente
+        # Linha 1: Cliente e Modelo na mesma linha compacta
         row1 = tk.Frame(card, bg=COR_SUPERFICIE)
-        row1.pack(fill="x", pady=(0, 8))
+        row1.pack(fill="x", pady=(0, 6))
+        row1.columnconfigure(1, weight=3)
+        row1.columnconfigure(4, weight=2)
+
         tk.Label(
             row1,
-            text="Planilha do Cliente (.csv):",
-            width=24,
-            anchor="w",
+            text="Planilha Cliente (.csv):",
             bg=COR_SUPERFICIE,
             fg=COR_TEXTO,
             font=("Segoe UI", 9, "bold"),
-        ).pack(side="left")
-        ttk.Entry(row1, textvariable=self._var_cliente).pack(
-            side="left", fill="x", expand=True, padx=(0, 8)
+        ).grid(row=0, column=0, sticky="w", padx=(0, 6))
+        ttk.Entry(row1, textvariable=self._var_cliente).grid(
+            row=0, column=1, sticky="ew", padx=(0, 6)
         )
         ttk.Button(
             row1,
             text="Selecionar...",
             style="Secondary.TButton",
             command=self._selecionar_cliente,
-        ).pack(side="left")
+        ).grid(row=0, column=2, sticky="w", padx=(0, 12))
 
-        # Linha 2: Planilha Modelo (Opcional)
-        row2 = tk.Frame(card, bg=COR_SUPERFICIE)
-        row2.pack(fill="x", pady=(0, 10))
         tk.Label(
-            row2,
-            text="Planilha Modelo (opcional):",
-            width=24,
-            anchor="w",
+            row1,
+            text="Modelo (opcional):",
             bg=COR_SUPERFICIE,
             fg=COR_TEXTO_SUAVE,
             font=("Segoe UI", 9),
-        ).pack(side="left")
-        ttk.Entry(row2, textvariable=self._var_modelo).pack(
-            side="left", fill="x", expand=True, padx=(0, 8)
+        ).grid(row=0, column=3, sticky="w", padx=(0, 6))
+        ttk.Entry(row1, textvariable=self._var_modelo).grid(
+            row=0, column=4, sticky="ew", padx=(0, 6)
         )
         ttk.Button(
-            row2,
-            text="Selecionar...",
+            row1,
+            text="...",
             style="Secondary.TButton",
+            width=3,
             command=self._selecionar_modelo,
-        ).pack(side="left", padx=(0, 6))
+        ).grid(row=0, column=5, sticky="w", padx=(0, 4))
         ttk.Button(
-            row2,
+            row1,
             text="Limpar",
             style="Secondary.TButton",
             command=lambda: self._var_modelo.set(""),
-        ).pack(side="left")
+        ).grid(row=0, column=6, sticky="w")
 
-        # Linha 3: CRT, Data de Referência e Botão Principal (grid responsivo)
-        row3 = tk.Frame(card, bg=COR_SUPERFICIE)
-        row3.pack(fill="x")
-        row3.columnconfigure(1, weight=1)
+        # Linha 2: CRT, Data de Referência e Botão Validar
+        row2 = tk.Frame(card, bg=COR_SUPERFICIE)
+        row2.pack(fill="x")
+        row2.columnconfigure(1, weight=1)
 
         tk.Label(
-            row3,
+            row2,
             text="Regime (CRT):",
-            width=24,
-            anchor="w",
             bg=COR_SUPERFICIE,
             fg=COR_TEXTO,
             font=("Segoe UI", 9, "bold"),
-        ).grid(row=0, column=0, sticky="w")
+        ).grid(row=0, column=0, sticky="w", padx=(0, 6))
         ttk.Combobox(
-            row3,
+            row2,
             textvariable=self._var_crt,
             values=list(_OPCOES_CRT.keys()),
             state="readonly",
-            width=32,
+            width=34,
         ).grid(row=0, column=1, sticky="ew", padx=(0, 12))
 
         tk.Label(
-            row3,
+            row2,
             text="Data de referência:",
             bg=COR_SUPERFICIE,
             fg=COR_TEXTO,
             font=("Segoe UI", 9, "bold"),
         ).grid(row=0, column=2, sticky="w", padx=(0, 6))
-        ttk.Entry(row3, textvariable=self._var_data, width=12).grid(
+        ttk.Entry(row2, textvariable=self._var_data, width=12).grid(
             row=0, column=3, sticky="w", padx=(0, 12)
         )
 
         ttk.Button(
-            row3,
+            row2,
             text="Validar Planilha",
             style="Primary.TButton",
             command=self._executar_validacao,
@@ -484,30 +486,29 @@ class BMPlansApp(tk.Tk):
             justify="left",
             bg=COR_SUPERFICIE,
             fg=COR_AZUL_PRIMARIO,
-            font=("Segoe UI", 9),
+            font=("Segoe UI", 8),
         )
-        self._lbl_modelo_info.pack(fill="x", pady=(6, 0))
-        self._wrap_labels.append((self._lbl_modelo_info, 72))
+        self._wrap_labels.append((self._lbl_modelo_info, 64))
 
     def _construir_cards_resumo(self, parent: tk.Widget) -> None:
         grid = tk.Frame(parent, bg=COR_FUNDO)
-        grid.pack(fill="x", pady=(0, 12))
+        grid.pack(fill="x", pady=(0, 8))
         for idx in range(4):
             grid.columnconfigure(idx, weight=1, uniform="cards")
 
         self._cards_vars: dict[str, tuple[tk.StringVar, tk.StringVar]] = {}
         definicoes = [
             ("geral", "Visão Geral", "Aguardando arquivo", "Layout e linhas", COR_AZUL_PRIMARIO),
-            ("Estruturais", "Estruturais", "0", "NCM, CEST e formato", "#0284C7"),
-            ("Fiscais", "Fiscais", "0", "CFOP e Matriz R-006", "#2563EB"),
-            ("Tributários", "Tributários", "0", "CST/CSOSN, PIS/COFINS, cClassTrib", "#0067A5"),
+            ("Estruturais", "Estruturais", "0", "NCM (IBPT), CEST e formato", COR_ERRO),
+            ("Fiscais", "Fiscais", "0", "CFOP e Matriz R-006", COR_LARANJA),
+            ("Tributários", "Tributários", "0", "CST/CSOSN, PIS/COFINS, cClassTrib", COR_ROXO),
         ]
 
         for col, (chave, titulo, valor_ini, sub_ini, cor_topo) in enumerate(definicoes):
             borda = tk.Frame(grid, bg=COR_BORDA, padx=1, pady=1)
             borda.grid(row=0, column=col, sticky="nsew", padx=(0 if col == 0 else 8, 0))
             tk.Frame(borda, bg=cor_topo, height=3).pack(fill="x")
-            interno = tk.Frame(borda, bg=COR_SUPERFICIE, padx=14, pady=10)
+            interno = tk.Frame(borda, bg=COR_SUPERFICIE, padx=12, pady=7)
             interno.pack(fill="both", expand=True)
 
             tk.Label(
@@ -515,20 +516,24 @@ class BMPlansApp(tk.Tk):
                 text=titulo,
                 bg=COR_SUPERFICIE,
                 fg=COR_TEXTO_SUAVE,
-                font=("Segoe UI", 9, "bold"),
+                font=("Segoe UI", 8, "bold"),
             ).pack(anchor="w")
 
             var_val = tk.StringVar(value=valor_ini)
             var_sub = tk.StringVar(value=sub_ini)
             self._cards_vars[chave] = (var_val, var_sub)
 
-            tk.Label(
+            cor_inicial = COR_TEXTO if chave == "geral" else COR_SUCESSO
+            lbl_val = tk.Label(
                 interno,
                 textvariable=var_val,
                 bg=COR_SUPERFICIE,
-                fg=COR_TEXTO,
-                font=("Segoe UI", 13, "bold"),
-            ).pack(anchor="w", pady=(2, 2))
+                fg=cor_inicial,
+                font=("Segoe UI", 14, "bold"),
+            )
+            lbl_val.pack(anchor="w", pady=(1, 1))
+            self._cards_val_labels[chave] = lbl_val
+
             lbl_sub = tk.Label(
                 interno,
                 textvariable=var_sub,
@@ -545,17 +550,17 @@ class BMPlansApp(tk.Tk):
         self._notebook = ttk.Notebook(parent)
         self._notebook.pack(fill="both", expand=True)
 
-        aba_erros = tk.Frame(self._notebook, bg=COR_SUPERFICIE, padx=14, pady=12)
-        aba_lote = tk.Frame(self._notebook, bg=COR_SUPERFICIE, padx=14, pady=12)
+        aba_erros = tk.Frame(self._notebook, bg=COR_SUPERFICIE, padx=12, pady=8)
+        aba_lote = tk.Frame(self._notebook, bg=COR_SUPERFICIE, padx=12, pady=8)
         self._notebook.add(aba_erros, text="  Apontamentos (Erros e Avisos)  ")
-        self._notebook.add(aba_lote, text="  Correção em Lote (R-006) e Exportação  ")
+        self._notebook.add(aba_lote, text="  Correção em Lote e Exportação  ")
 
         self._construir_aba_erros(aba_erros)
         self._construir_aba_lote(aba_lote)
 
     def _construir_aba_erros(self, parent: tk.Widget) -> None:
         barra = tk.Frame(parent, bg=COR_SUPERFICIE)
-        barra.pack(fill="x", pady=(0, 8))
+        barra.pack(fill="x", pady=(0, 6))
 
         self._var_filtro_cat = tk.StringVar(value="Todas")
         self._var_filtro_grav = tk.StringVar(value="Todas")
@@ -567,18 +572,25 @@ class BMPlansApp(tk.Tk):
             ("Gravidade:", self._var_filtro_grav, ["Todas", "ERRO", "ALERTA"]),
             ("Regra:", self._var_filtro_regra, ["Todas", "R-001", "R-002", "R-003", "R-004", "R-005", "R-006", "NORM"]),
         ):
-            tk.Label(barra, text=rotulo, bg=COR_SUPERFICIE, fg=COR_TEXTO_SUAVE, font=("Segoe UI", 9)).pack(
+            tk.Label(barra, text=rotulo, bg=COR_SUPERFICIE, fg=COR_TEXTO_SUAVE, font=("Segoe UI", 8)).pack(
                 side="left", padx=(0, 4)
             )
-            cb = ttk.Combobox(barra, textvariable=var, values=opcoes, state="readonly", width=11)
-            cb.pack(side="left", padx=(0, 10))
+            cb = ttk.Combobox(barra, textvariable=var, values=opcoes, state="readonly", width=10)
+            cb.pack(side="left", padx=(0, 8))
             cb.bind("<<ComboboxSelected>>", lambda _e: self._atualizar_tabela_erros())
 
         ttk.Button(
             barra,
-            text="Exportar Relatório (.csv)",
+            text="Relatório Técnico (.csv)",
             style="Secondary.TButton",
             command=self._exportar_relatorio,
+        ).pack(side="right", padx=(6, 0))
+
+        ttk.Button(
+            barra,
+            text="Exportar Inconsistências (.csv)",
+            style="Primary.TButton",
+            command=self._exportar_inconsistencias,
         ).pack(side="right")
 
         lbl_contagem = tk.Label(
@@ -586,12 +598,12 @@ class BMPlansApp(tk.Tk):
             textvariable=self._var_contagem_tabela,
             bg=COR_SUPERFICIE,
             fg=COR_TEXTO_SUAVE,
-            font=("Segoe UI", 9),
+            font=("Segoe UI", 8),
             anchor="w",
             justify="left",
         )
-        lbl_contagem.pack(fill="x", pady=(0, 6))
-        self._wrap_labels.append((lbl_contagem, 72))
+        lbl_contagem.pack(fill="x", pady=(0, 4))
+        self._wrap_labels.append((lbl_contagem, 64))
 
         frame_tv = tk.Frame(parent, bg=COR_SUPERFICIE)
         frame_tv.pack(fill="both", expand=True)
@@ -599,15 +611,15 @@ class BMPlansApp(tk.Tk):
         colunas = ("linha", "codigo", "categoria", "regra", "gravidade", "coluna", "valor", "mensagem", "sugestao")
         self._tree_erros = ttk.Treeview(frame_tv, columns=colunas, show="headings", height=10)
         larguras = {
-            "linha": 55,
-            "codigo": 115,
-            "categoria": 90,
-            "regra": 65,
-            "gravidade": 75,
-            "coluna": 110,
+            "linha": 50,
+            "codigo": 110,
+            "categoria": 85,
+            "regra": 60,
+            "gravidade": 70,
+            "coluna": 105,
             "valor": 95,
             "mensagem": 290,
-            "sugestao": 260,
+            "sugestao": 250,
         }
         titulos = {
             "linha": "Linha",
@@ -639,129 +651,74 @@ class BMPlansApp(tk.Tk):
         frame_tv.columnconfigure(0, weight=1)
 
     def _construir_aba_lote(self, parent: tk.Widget) -> None:
-        self._var_opt_r006 = tk.BooleanVar(value=True)
-        self._var_opt_especificas = tk.BooleanVar(value=False)
-        self._var_opt_6404 = tk.BooleanVar(value=False)
-        self._var_opt_zeros_esq = tk.BooleanVar(value=True)
-        self._var_opt_aliquotas_pis_cofins = tk.BooleanVar(value=False)
-        self._var_opt_virgula_bmweb = tk.BooleanVar(value=True)
         self._var_resumo_lote = tk.StringVar(
             value="Valide uma planilha e clique em 'Pré-visualizar Correções' para inspecionar as alterações."
         )
 
-        opcoes_box = tk.Frame(parent, bg=COR_AZUL_CLARO, padx=14, pady=10)
-        opcoes_box.pack(fill="x", pady=(0, 10))
+        # Barra compacta de ações + resumo dos parâmetros configurados
+        barra_topo = tk.Frame(parent, bg=COR_AZUL_CLARO, padx=10, pady=8)
+        barra_topo.pack(fill="x", pady=(0, 6))
 
-        tk.Label(
-            opcoes_box,
-            text="Opções de Correção em Lote",
-            bg=COR_AZUL_CLARO,
-            fg=COR_AZUL_PRIMARIO,
-            font=("Segoe UI", 10, "bold"),
-        ).pack(anchor="w", pady=(0, 6))
+        acoes = tk.Frame(barra_topo, bg=COR_AZUL_CLARO)
+        acoes.pack(fill="x")
 
-        opcoes_ui = (
-            (
-                "Aplicar Matriz Padrão de CFOPs (R-006) conforme CST/CSOSN e CRT",
-                "Ajusta CFOPEI/CFOPEE/CFOPSI/CFOPSE para Tributação Normal (1102/2102/5102/6102) ou ICMS-ST (1403/2403/5405/6403).",
-                self._var_opt_r006,
-            ),
-            (
-                "Sobrescrever operações específicas (x101, x401, x551, x556, x604, x202, x411, x910)",
-                "Desmarcado (recomendado): preserva produção própria, ativo imobilizado, uso e consumo (1556/2556), devoluções e bonificações.",
-                self._var_opt_especificas,
-            ),
-            (
-                "Usar CFOP 6404 em vez de 6403 para ST interestadual (CFOPSE)",
-                "Aplicável apenas para itens com ICMS-ST quando a operação interestadual exigir retenção/substituto (6404).",
-                self._var_opt_6404,
-            ),
-            (
-                "Preencher zeros à esquerda em códigos curtos (NCM, CEST e CSTs)",
-                "Completa com '0' à esquerda campos numéricos abaixo do tamanho padrão: NCM (8), CEST (7), CST (2 BMWEB / 3 DATACASH) e CST PIS/COFINS (2).",
-                self._var_opt_zeros_esq,
-            ),
-            (
-                "Preencher alíquotas de PIS/COFINS automaticamente (R-004) conforme CRT e CST",
-                "Preenche PISDEBITO, COFINSDEBITO, PISCREDITO e COFINSCREDITO pelo regime selecionado (CRT 1/2: 0,00%; Presumido: 0,65%/3,00%; Real: 1,65%/7,60%; isentos/monofásicos: 0,00%).",
-                self._var_opt_aliquotas_pis_cofins,
-            ),
-            (
-                "Exportar alíquotas de PIS/COFINS com vírgula (,) (BMWEB e DATACASH)",
-                "Converte ponto decimal em vírgula em PISCREDITO, COFINSCREDITO, PISDEBITO e COFINSDEBITO (ex.: 0.00 → 0,00; 1.65 → 1,65).",
-                self._var_opt_virgula_bmweb,
-            ),
-        )
-
-        for titulo, descricao, var in opcoes_ui:
-            chk = tk.Checkbutton(
-                opcoes_box,
-                text=titulo,
-                variable=var,
-                bg=COR_AZUL_CLARO,
-                activebackground=COR_AZUL_CLARO,
-                fg=COR_TEXTO,
-                selectcolor=COR_SUPERFICIE,
-                font=("Segoe UI", 9, "bold"),
-                justify="left",
-                anchor="w",
-            )
-            chk.pack(anchor="w", fill="x", pady=(2, 0))
-            self._wrap_labels.append((chk, 110))
-
-            lbl_desc = tk.Label(
-                opcoes_box,
-                text=descricao,
-                bg=COR_AZUL_CLARO,
-                fg=COR_TEXTO_SUAVE,
-                font=("Segoe UI", 8),
-                justify="left",
-                anchor="w",
-            )
-            lbl_desc.pack(anchor="w", fill="x", padx=(24, 0), pady=(0, 3))
-            self._wrap_labels.append((lbl_desc, 130))
-
-        acoes = tk.Frame(parent, bg=COR_SUPERFICIE)
-        acoes.pack(fill="x", pady=(0, 6))
+        ttk.Button(
+            acoes,
+            text="Configurar Parâmetros...",
+            style="Secondary.TButton",
+            command=self._abrir_configuracoes,
+        ).pack(side="left", padx=(0, 8))
 
         ttk.Button(
             acoes,
             text="Pré-visualizar Correções",
             style="Secondary.TButton",
             command=self._previsualizar_correcao,
-        ).pack(side="left", padx=(0, 10))
+        ).pack(side="left", padx=(0, 8))
 
         ttk.Button(
             acoes,
             text="Exportar Planilha Corrigida (.csv)",
             style="Primary.TButton",
             command=self._exportar_corrigida,
-        ).pack(side="left")
+        ).pack(side="right")
+
+        lbl_opcoes = tk.Label(
+            barra_topo,
+            textvariable=self._var_resumo_opcoes,
+            bg=COR_AZUL_CLARO,
+            fg=COR_TEXTO_SUAVE,
+            font=("Segoe UI", 8),
+            anchor="w",
+            justify="left",
+        )
+        lbl_opcoes.pack(fill="x", pady=(5, 0))
+        self._wrap_labels.append((lbl_opcoes, 84))
 
         lbl_resumo_lote = tk.Label(
             parent,
             textvariable=self._var_resumo_lote,
             bg=COR_SUPERFICIE,
             fg=COR_TEXTO_SUAVE,
-            font=("Segoe UI", 9),
+            font=("Segoe UI", 8),
             anchor="w",
             justify="left",
         )
-        lbl_resumo_lote.pack(fill="x", pady=(0, 8))
-        self._wrap_labels.append((lbl_resumo_lote, 72))
+        lbl_resumo_lote.pack(fill="x", pady=(0, 4))
+        self._wrap_labels.append((lbl_resumo_lote, 64))
 
         frame_tv = tk.Frame(parent, bg=COR_SUPERFICIE)
         frame_tv.pack(fill="both", expand=True)
 
         colunas = ("linha", "codigo", "coluna", "anterior", "novo", "motivo")
-        self._tree_lote = ttk.Treeview(frame_tv, columns=colunas, show="headings", height=8)
+        self._tree_lote = ttk.Treeview(frame_tv, columns=colunas, show="headings", height=10)
         larguras = {
-            "linha": 60,
-            "codigo": 130,
-            "coluna": 120,
+            "linha": 55,
+            "codigo": 125,
+            "coluna": 115,
             "anterior": 120,
             "novo": 120,
-            "motivo": 380,
+            "motivo": 390,
         }
         titulos = {
             "linha": "Linha",
@@ -783,6 +740,138 @@ class BMPlansApp(tk.Tk):
         scroll_x.grid(row=1, column=0, sticky="ew")
         frame_tv.rowconfigure(0, weight=1)
         frame_tv.columnconfigure(0, weight=1)
+
+    def _atualizar_resumo_opcoes(self) -> None:
+        ativas: list[str] = []
+        if self._var_opt_r006.get():
+            ativas.append("CFOP R-006")
+        if self._var_opt_especificas.get():
+            ativas.append("Sobrescrever CFOPs específicos")
+        if self._var_opt_6404.get():
+            ativas.append("ST interestadual 6404")
+        if self._var_opt_zeros_esq.get():
+            ativas.append("Zeros à esquerda")
+        if self._var_opt_aliquotas_pis_cofins.get():
+            ativas.append("Alíquotas PIS/COFINS (R-004)")
+        if self._var_opt_virgula_bmweb.get():
+            ativas.append("Vírgula decimal PIS/COFINS")
+        texto = "Parâmetros ativos: " + (" • ".join(ativas) if ativas else "Nenhum parâmetro ativo")
+        self._var_resumo_opcoes.set(texto)
+
+    def _abrir_configuracoes(self) -> None:
+        """Abre a janela modal de Configurações dos parâmetros de correção em lote."""
+        if self._janela_config is not None and self._janela_config.winfo_exists():
+            self._janela_config.lift()
+            self._janela_config.focus_force()
+            return
+
+        win = tk.Toplevel(self)
+        win.title("Configurações — Parâmetros de Correção em Lote")
+        win.configure(bg=COR_FUNDO)
+        win.transient(self)
+        win.grab_set()
+        win.resizable(False, False)
+        self._janela_config = win
+
+        largura, altura = 640, 440
+        pos_x = self.winfo_rootx() + max(20, (self.winfo_width() - largura) // 2)
+        pos_y = self.winfo_rooty() + max(20, (self.winfo_height() - altura) // 2)
+        win.geometry(f"{largura}x{altura}+{pos_x}+{pos_y}")
+
+        topo = tk.Frame(win, bg=COR_SUPERFICIE, padx=16, pady=10)
+        topo.pack(fill="x")
+        tk.Label(
+            topo,
+            text="Parâmetros de Correção em Lote",
+            font=("Segoe UI", 12, "bold"),
+            bg=COR_SUPERFICIE,
+            fg=COR_AZUL_PRIMARIO,
+        ).pack(anchor="w")
+        tk.Label(
+            topo,
+            text="Selecione abaixo quais correções automáticas serão aplicadas ao gerar a planilha corrigida.",
+            font=("Segoe UI", 8),
+            bg=COR_SUPERFICIE,
+            fg=COR_TEXTO_SUAVE,
+        ).pack(anchor="w")
+        tk.Frame(win, bg=COR_AZUL_PRIMARIO, height=2).pack(fill="x")
+
+        corpo = tk.Frame(win, bg=COR_FUNDO, padx=16, pady=12)
+        corpo.pack(fill="both", expand=True)
+
+        opcoes_ui = (
+            (
+                "Aplicar Matriz Padrão de CFOPs (R-006) conforme CST/CSOSN e CRT",
+                "Preenche ou corrige CFOPEI/CFOPEE/CFOPSI/CFOPSE (incluindo CFOPs vazios via CSOSN/CST) para Normal (1102/2102/5102/6102) ou ICMS-ST (1403/2403/5405/6403).",
+                self._var_opt_r006,
+            ),
+            (
+                "Sobrescrever operações específicas (x101, x401, x551, x556, x604, x202, x411, x910)",
+                "Desmarcado (recomendado): preserva produção própria, ativo imobilizado, uso e consumo (1556/2556), devoluções e bonificações.",
+                self._var_opt_especificas,
+            ),
+            (
+                "Usar CFOP 6404 em vez de 6403 para ST interestadual (CFOPSE)",
+                "Aplicável apenas para itens com ICMS-ST quando a operação interestadual exigir retenção/substituto (6404).",
+                self._var_opt_6404,
+            ),
+            (
+                "Preencher zeros à esquerda em códigos curtos (NCM, CEST e CSTs)",
+                "Completa com '0' à esquerda: NCM (8), CEST (7), CST (2 BMWEB / 3 DATACASH) e CST PIS/COFINS (2).",
+                self._var_opt_zeros_esq,
+            ),
+            (
+                "Preencher alíquotas de PIS/COFINS automaticamente (R-004) conforme CRT e CST",
+                "Preenche PISDEBITO, COFINSDEBITO, PISCREDITO e COFINSCREDITO (CRT 1/2: 0,00%; Presumido: 0,65%/3,00%; Real: 1,65%/7,60%; isentos: 0,00%).",
+                self._var_opt_aliquotas_pis_cofins,
+            ),
+            (
+                "Exportar alíquotas de PIS/COFINS com vírgula (,) (BMWEB e DATACASH)",
+                "Converte ponto decimal em vírgula em PISCREDITO, COFINSCREDITO, PISDEBITO e COFINSDEBITO (ex.: 0.00 → 0,00; 1.65 → 1,65).",
+                self._var_opt_virgula_bmweb,
+            ),
+        )
+
+        for titulo, descricao, var in opcoes_ui:
+            chk = tk.Checkbutton(
+                corpo,
+                text=titulo,
+                variable=var,
+                bg=COR_FUNDO,
+                activebackground=COR_FUNDO,
+                fg=COR_TEXTO,
+                selectcolor=COR_SUPERFICIE,
+                font=("Segoe UI", 9, "bold"),
+                justify="left",
+                anchor="w",
+            )
+            chk.pack(anchor="w", fill="x", pady=(2, 0))
+            tk.Label(
+                corpo,
+                text=descricao,
+                bg=COR_FUNDO,
+                fg=COR_TEXTO_SUAVE,
+                font=("Segoe UI", 8),
+                justify="left",
+                anchor="w",
+                wraplength=580,
+            ).pack(anchor="w", fill="x", padx=(22, 0), pady=(0, 4))
+
+        rodape = tk.Frame(win, bg=COR_SUPERFICIE, padx=16, pady=10)
+        rodape.pack(fill="x", side="bottom")
+
+        def _aplicar_e_fechar() -> None:
+            self._atualizar_resumo_opcoes()
+            if self._importacao_cliente is not None and self._normalizacao is not None:
+                self._previsualizar_correcao(silencioso=True)
+            win.destroy()
+
+        ttk.Button(
+            rodape,
+            text="Aplicar e Fechar",
+            style="Primary.TButton",
+            command=_aplicar_e_fechar,
+        ).pack(side="right")
 
     def _selecionar_cliente(self) -> None:
         caminho = filedialog.askopenfilename(
@@ -855,6 +944,9 @@ class BMPlansApp(tk.Tk):
             f"Erros: {val.total_erros} | Alertas: {val.total_alertas} | "
             f"Codificação: {self._importacao_cliente.codificacao}"
         )
+        self._cards_val_labels["geral"].configure(
+            fg=cor_visor_card("geral", val.total_erros, val.total_alertas)
+        )
 
         resumo = val.resumo_por_categoria()
         for cat in CategoriaApontamento:
@@ -862,24 +954,30 @@ class BMPlansApp(tk.Tk):
             info = resumo[cat]
             v_cat.set(f"{info['total']}")
             s_cat.set(f"Erros: {info['erros']} | Alertas: {info['alertas']}")
+            self._cards_val_labels[cat.value].configure(
+                fg=cor_visor_card(cat.value, info["erros"], info["alertas"])
+            )
 
         if self._comparacao_modelo is None:
             self._var_status_modelo.set("")
-        elif not self._comparacao_modelo.layouts_compativeis:
-            self._var_status_modelo.set(
-                f"Atenção: layout do modelo ({self._comparacao_modelo.layout_modelo.value}) "
-                f"difere do cliente ({self._comparacao_modelo.layout_cliente.value})."
-            )
-        elif self._comparacao_modelo.colunas_faltantes_no_cliente:
-            falt = ", ".join(self._comparacao_modelo.colunas_faltantes_no_cliente)
-            self._var_status_modelo.set(
-                f"Comparação com modelo ({self._comparacao_modelo.layout_modelo.value}): "
-                f"colunas ausentes no cliente: {falt}."
-            )
+            self._lbl_modelo_info.pack_forget()
         else:
-            self._var_status_modelo.set(
-                f"Planilha do cliente compatível com o modelo ({self._comparacao_modelo.layout_modelo.value})."
-            )
+            if not self._comparacao_modelo.layouts_compativeis:
+                self._var_status_modelo.set(
+                    f"Atenção: layout do modelo ({self._comparacao_modelo.layout_modelo.value}) "
+                    f"difere do cliente ({self._comparacao_modelo.layout_cliente.value})."
+                )
+            elif self._comparacao_modelo.colunas_faltantes_no_cliente:
+                falt = ", ".join(self._comparacao_modelo.colunas_faltantes_no_cliente)
+                self._var_status_modelo.set(
+                    f"Comparação com modelo ({self._comparacao_modelo.layout_modelo.value}): "
+                    f"colunas ausentes no cliente: {falt}."
+                )
+            else:
+                self._var_status_modelo.set(
+                    f"Planilha do cliente compatível com o modelo ({self._comparacao_modelo.layout_modelo.value})."
+                )
+            self._lbl_modelo_info.pack(fill="x", pady=(4, 0))
 
     def _atualizar_tabela_erros(self) -> None:
         for item in self._tree_erros.get_children():
@@ -1002,15 +1100,37 @@ class BMPlansApp(tk.Tk):
             f"Planilha corrigida exportada com sucesso ({len(self._correcao.alteracoes)} alterações):\n{caminho_salvo}",
         )
 
+    def _exportar_inconsistencias(self) -> None:
+        if self._validacao is None or self._importacao_cliente is None:
+            messagebox.showwarning("BM Plans", "Valide uma planilha primeiro.")
+            return
+
+        origem = Path(self._importacao_cliente.caminho_arquivo)
+        sugestao = f"{origem.stem}_inconsistencias.csv"
+        destino = filedialog.asksaveasfilename(
+            title="Salvar Relatório de Inconsistências (.csv)",
+            initialfile=sugestao,
+            defaultextension=".csv",
+            filetypes=[("Arquivos CSV", "*.csv")],
+        )
+        if not destino:
+            return
+
+        caminho_salvo = exportar_relatorio_inconsistencias_csv(self._validacao, destino)
+        messagebox.showinfo(
+            "BM Plans",
+            f"Relatório de inconsistências exportado com sucesso ({len(self._validacao.erros)} apontamentos):\n{caminho_salvo}",
+        )
+
     def _exportar_relatorio(self) -> None:
         if self._validacao is None or self._importacao_cliente is None:
             messagebox.showwarning("BM Plans", "Valide uma planilha primeiro.")
             return
 
         origem = Path(self._importacao_cliente.caminho_arquivo)
-        sugestao = f"{origem.stem}_relatorio.csv"
+        sugestao = f"{origem.stem}_relatorio_tecnico.csv"
         destino = filedialog.asksaveasfilename(
-            title="Salvar Relatório de Inconsistências (.csv)",
+            title="Salvar Relatório Técnico Completo (.csv)",
             initialfile=sugestao,
             defaultextension=".csv",
             filetypes=[("Arquivos CSV", "*.csv")],
@@ -1021,7 +1141,7 @@ class BMPlansApp(tk.Tk):
         caminho_salvo = exportar_relatorio_csv(self._validacao, destino)
         messagebox.showinfo(
             "BM Plans",
-            f"Relatório exportado com sucesso ({len(self._validacao.erros)} apontamentos):\n{caminho_salvo}",
+            f"Relatório técnico exportado com sucesso ({len(self._validacao.erros)} apontamentos):\n{caminho_salvo}",
         )
 
 

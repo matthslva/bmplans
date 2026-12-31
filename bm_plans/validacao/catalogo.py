@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import csv
 import json
 import sys
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from enum import Enum, IntEnum
+from functools import lru_cache
 from pathlib import Path
 
 from bm_plans.erros import BMPlansError
+
+_ARQUIVO_IBPT_PADRAO = "TabelaIBPTaxPE26.2.D.csv"
 
 
 def _obter_pasta_tabelas() -> Path:
@@ -90,6 +94,8 @@ class CatalogoRegras:
     cclasstrib_para_cst: dict[str, str] | None = None
     cfop_validos: frozenset[str] | None = None
     matriz_cfop_r006: MatrizCFOPR006 | None = None
+    ncm_ibpt_vigencias: dict[str, tuple[date, date]] | None = None
+    ibpt_versao: str | None = None
 
     def regra_vigente(self, id_regra: str, data_referencia: date) -> bool:
         """Verifica se a regra existe no catálogo e está vigente na data informada."""
@@ -110,6 +116,61 @@ def _resolver_caminho_catalogo(origem: str | Path | int) -> Path:
     if candidato.exists():
         return candidato
     return caminho
+
+
+@lru_cache(maxsize=4)
+def _carregar_tabela_ibpt_cached(
+    caminho_str: str,
+) -> tuple[dict[str, tuple[date, date]], str | None]:
+    """Carrega NCMs (tipo 0, 8 dígitos) e vigências da tabela IBPT em memória."""
+    caminho = Path(caminho_str)
+    if not caminho.is_file():
+        return {}, None
+
+    ncms: dict[str, tuple[date, date]] = {}
+    versao_ibpt: str | None = None
+
+    with caminho.open("r", encoding="utf-8-sig", errors="replace", newline="") as f:
+        reader = csv.DictReader(f, delimiter=";")
+        for row in reader:
+            tipo = (row.get("tipo") or "").strip()
+            codigo_raw = (row.get("codigo") or "").strip()
+            if tipo and tipo != "0":
+                continue
+            if not codigo_raw.isdigit() or len(codigo_raw) > 8:
+                continue
+            codigo = codigo_raw.zfill(8)
+            if codigo == "00000000":
+                continue
+
+            ini_str = (row.get("vigenciainicio") or "").strip()
+            fim_str = (row.get("vigenciafim") or "").strip()
+            try:
+                v_ini = datetime.strptime(ini_str, "%d/%m/%Y").date()
+                v_fim = datetime.strptime(fim_str, "%d/%m/%Y").date()
+            except ValueError:
+                continue
+
+            if versao_ibpt is None:
+                v = (row.get("versao") or "").strip()
+                if v:
+                    versao_ibpt = v
+
+            existente = ncms.get(codigo)
+            if existente is None:
+                ncms[codigo] = (v_ini, v_fim)
+            else:
+                ncms[codigo] = (min(existente[0], v_ini), max(existente[1], v_fim))
+
+    return ncms, versao_ibpt
+
+
+def carregar_tabela_ibpt(
+    caminho: str | Path | None = None,
+) -> tuple[dict[str, tuple[date, date]], str | None]:
+    """Carrega a tabela IBPT de NCMs (usa TabelaIBPTaxPE26.2.D.csv por padrão)."""
+    alvo = Path(caminho) if caminho is not None else (_obter_pasta_tabelas() / _ARQUIVO_IBPT_PADRAO)
+    return _carregar_tabela_ibpt_cached(str(alvo.resolve()))
 
 
 def carregar_catalogo(origem: str | Path | int = 2026) -> CatalogoRegras:
@@ -166,6 +227,14 @@ def carregar_catalogo(origem: str | Path | int = 2026) -> CatalogoRegras:
             ),
         )
 
+    ibpt_arquivo = dados.get("tabela_ibpt", _ARQUIVO_IBPT_PADRAO)
+    ncm_ibpt_vigencias: dict[str, tuple[date, date]] | None = None
+    ibpt_versao: str | None = None
+    if ibpt_arquivo:
+        caminho_ibpt = _obter_pasta_tabelas() / str(ibpt_arquivo)
+        if caminho_ibpt.is_file():
+            ncm_ibpt_vigencias, ibpt_versao = carregar_tabela_ibpt(caminho_ibpt)
+
     return CatalogoRegras(
         versao=str(dados["versao"]),
         vigencia_inicio=date.fromisoformat(dados["vigencia_inicio"]),
@@ -179,4 +248,6 @@ def carregar_catalogo(origem: str | Path | int = 2026) -> CatalogoRegras:
         cclasstrib_para_cst=cclasstrib_para_cst,
         cfop_validos=cfop_validos,
         matriz_cfop_r006=matriz_cfop_r006,
+        ncm_ibpt_vigencias=ncm_ibpt_vigencias,
+        ibpt_versao=ibpt_versao,
     )

@@ -8,8 +8,21 @@ from decimal import Decimal, InvalidOperation
 from bm_plans.modelos import LayoutOrigem
 
 _RE_PONTUACAO_CODIGO = re.compile(r"[\.\-/\s]+")
+_RE_PADRAO_DATA = re.compile(
+    r"(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}/\d{1,2}/\d{2,4}|\d{1,2}:\d{2})"
+)
+_RE_ICMS_DECIMAL = re.compile(r"^\d{1,3}([.,]\d{1,2})?$")
 _SITUACOES_ECF_CONHECIDAS = frozenset({"FF", "II", "NN"})
 _DUAS_CASAS = Decimal("0.01")
+_ZERO = Decimal("0")
+_CEM = Decimal("100")
+
+
+def parece_data(valor: str | None) -> bool:
+    """Detecta valores convertidos para data/hora pelo Excel (ex.: '2026-05-20 0:00:00')."""
+    if not valor:
+        return False
+    return bool(_RE_PADRAO_DATA.search(valor.strip()))
 
 
 def normalizar_texto(valor: str | None) -> str | None:
@@ -61,6 +74,44 @@ def normalizar_decimal(valor: str | None) -> tuple[Decimal | None, str | None]:
     return numero, None
 
 
+def normalizar_icms_venda(valor: str | None) -> tuple[Decimal | None, str | None]:
+    """Valida e normaliza ICMSVENDA aceitando apenas alíquota decimal entre 0,00 e 100,00."""
+    limpo = normalizar_texto(valor)
+    if limpo is None:
+        return None, None
+
+    if parece_data(limpo):
+        return (
+            None,
+            (
+                f"Valor de ICMSVENDA em formato de data ('{limpo}'): "
+                "esperado número decimal entre 0.00 e 100.00 (ex.: 20.00, 20.50)."
+            ),
+        )
+
+    compacto = limpo.replace(" ", "")
+    if len(compacto) > 6 or not _RE_ICMS_DECIMAL.match(compacto):
+        return (
+            None,
+            (
+                f"Valor de ICMSVENDA inválido ('{limpo}'): "
+                "esperado número decimal com até 2 casas entre 0.00 e 100.00 (ex.: 0.00, 20.50)."
+            ),
+        )
+
+    numero, erro = normalizar_decimal(compacto)
+    if erro is not None or numero is None:
+        return None, erro
+
+    if numero < _ZERO or numero > _CEM:
+        return (
+            None,
+            f"Valor de ICMSVENDA fora da faixa permitida (0% a 100%): '{limpo}'.",
+        )
+
+    return numero.quantize(_DUAS_CASAS), None
+
+
 def normalizar_aliq_ecf(
     valor: str | None,
 ) -> tuple[Decimal | None, str | None, str | None]:
@@ -69,17 +120,31 @@ def normalizar_aliq_ecf(
     if limpo is None:
         return None, None, None
 
+    if parece_data(limpo):
+        return (
+            None,
+            None,
+            (
+                f"Valor ALIQECF em formato de data ('{limpo}'): "
+                "esperado alíquota numérica (ex.: 1800 ou 20.50) ou situação ECF (FF, II, NN)."
+            ),
+        )
+
     token = limpo.upper()
     if token in _SITUACOES_ECF_CONHECIDAS:
         return None, token, None
 
     if token.isdigit():
         aliquota = (Decimal(token) / Decimal("100")).quantize(_DUAS_CASAS)
+        if aliquota < _ZERO or aliquota > _CEM:
+            return None, None, f"Valor ALIQECF fora da faixa permitida (0% a 100%): '{limpo}'."
         return aliquota, None, None
 
     if "," in token or "." in token:
-        aliquota, erro = normalizar_decimal(token)
-        return aliquota, None, erro
+        aliquota, erro = normalizar_icms_venda(token)
+        if erro is not None:
+            return None, None, erro.replace("ICMSVENDA", "ALIQECF")
+        return aliquota, None, None
 
     return None, None, f"Valor ALIQECF inválido: '{limpo}'."
 

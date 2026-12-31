@@ -125,11 +125,12 @@ def validar_registros(
                     correcao_sugerida="Corrigir o formato do valor na planilha de origem.",
                     codigo_produto=reg.codigo or "",
                     nome_produto=reg.nome or "",
+                    id_registro=reg.id_registro or "",
                 )
             )
 
         if "R-001" in regras_ativas_set:
-            apontamentos.extend(validar_r001_ncm_cest(reg, cat))
+            apontamentos.extend(validar_r001_ncm_cest(reg, cat, data_referencia=data_referencia))
         if "R-002" in regras_ativas_set:
             apontamentos.extend(validar_r002_origem_cst_csosn(reg, crt_enum, cat))
         if "R-003" in regras_ativas_set:

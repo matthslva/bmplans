@@ -12,6 +12,7 @@ from pathlib import Path
 
 from bm_plans import (
     COLUNAS_RELATORIO,
+    COLUNAS_RELATORIO_INCONSISTENCIAS,
     CRT,
     Gravidade,
     LayoutOrigem,
@@ -20,11 +21,14 @@ from bm_plans import (
     ResultadoNormalizacao,
     carregar_catalogo,
     exportar_relatorio_csv,
+    exportar_relatorio_inconsistencias_csv,
     gerar_texto_relatorio_csv,
+    gerar_texto_relatorio_inconsistencias_csv,
     importar_csv,
     normalizar_importacao,
     validar_registros,
 )
+from bm_plans.importacao import COLUNAS_BMWEB, COLUNAS_DATACASH, importar_texto_csv
 
 _DATA_VALIDA_INICIO = date(2026, 1, 1)
 _DATA_VALIDA_MEIO = date(2026, 6, 15)
@@ -85,9 +89,9 @@ class TestRegrasFiscais(unittest.TestCase):
     def setUp(self) -> None:
         self.catalogo = carregar_catalogo(2026)
 
-    # --- R-001: Validação Estrutural de NCM e CEST ---
+    # --- R-001: Validação Estrutural e IBPT de NCM e CEST ---
     def test_r001_valido_e_invalido(self) -> None:
-        # Caso válido (NCM 8 dígitos + CEST 7 dígitos)
+        # Caso válido (NCM 8 dígitos existente na IBPT + CEST 7 dígitos)
         res_ok = validar_registros(
             _normalizacao_de(_registro_base(ncm="22030000", cest="2200100")),
             crt=CRT.REGIME_NORMAL,
@@ -95,13 +99,51 @@ class TestRegrasFiscais(unittest.TestCase):
         )
         self.assertEqual([e for e in res_ok.erros if e.id_regra == "R-001"], [])
 
-        # Caso válido (CEST vazio é permitido; sem validação contra tabelas externas)
+        # Caso válido (CEST vazio é permitido; NCM válido na IBPT)
         res_sem_cest = validar_registros(
-            _normalizacao_de(_registro_base(ncm="99999999", cest=None)),
+            _normalizacao_de(_registro_base(ncm="01012100", cest=None)),
             crt=CRT.REGIME_NORMAL,
             data_referencia=_DATA_VALIDA_MEIO,
         )
         self.assertEqual([e for e in res_sem_cest.erros if e.id_regra == "R-001"], [])
+
+        # NCM 8 dígitos não encontrado na tabela IBPT -> ERRO de NCM inválido
+        res_inex = validar_registros(
+            _normalizacao_de(_registro_base(ncm="99999999", cest=None)),
+            crt=CRT.REGIME_NORMAL,
+            data_referencia=_DATA_VALIDA_MEIO,
+        )
+        erros_inex = [e for e in res_inex.erros if e.id_regra == "R-001"]
+        self.assertEqual(len(erros_inex), 1)
+        self.assertIn("NCM inválido", erros_inex[0].mensagem)
+
+        # NCM com zero à esquerda oculto (7 dígitos): zfill(8) encontra na IBPT (sem erro de inexistente),
+        # reportando apenas o erro estrutural de zeros à esquerda
+        res_zero_esq = validar_registros(
+            _normalizacao_de(_registro_base(ncm="1012100", cest=None)),
+            crt=CRT.REGIME_NORMAL,
+            data_referencia=_DATA_VALIDA_MEIO,
+        )
+        erros_ze = [e for e in res_zero_esq.erros if e.id_regra == "R-001"]
+        self.assertEqual(len(erros_ze), 1)
+        self.assertIn("zeros à esquerda", erros_ze[0].mensagem)
+        self.assertIn("01012100", erros_ze[0].correcao_sugerida)
+
+        # NCM expirado na tabela IBPT -> ERRO explícito de NCM expirado
+        cat_expirado = replace(
+            self.catalogo,
+            ncm_ibpt_vigencias={"22030000": (date(2026, 1, 1), date(2026, 5, 31))},
+        )
+        res_exp = validar_registros(
+            _normalizacao_de(_registro_base(ncm="22030000", cest=None)),
+            crt=CRT.REGIME_NORMAL,
+            data_referencia=_DATA_VALIDA_MEIO,
+            catalogo=cat_expirado,
+        )
+        erros_exp = [e for e in res_exp.erros if e.id_regra == "R-001"]
+        self.assertEqual(len(erros_exp), 1)
+        self.assertIn("NCM expirado", erros_exp[0].mensagem)
+        self.assertIn("31/05/2026", erros_exp[0].mensagem)
 
         # NCM vazio -> ERRO
         res_vazio = validar_registros(
@@ -133,6 +175,36 @@ class TestRegrasFiscais(unittest.TestCase):
         erros_zeros = [e for e in res_zeros.erros if e.id_regra == "R-001"]
         self.assertEqual({e.coluna for e in erros_zeros}, {"CODIGONCM", "CEST"})
         self.assertTrue(all(e.gravidade is Gravidade.ERRO for e in erros_zeros))
+
+    def test_icmsvenda_e_aliqecf_formato_data_e_invalido(self) -> None:
+        csv_bmweb = (
+            ";".join(COLUNAS_BMWEB)
+            + "\n"
+            + "101;0001;PROD DATA;22030000;;0;00;102;2026-05-20 0:00:00;50;01;50;01;"
+            + "1102;2102;5102;6102;GERAL;FAM;SEC;1.65;7.60;1.65;7.60;000001\n"
+            + "102;0002;PROD OK;22030000;;0;00;102;20.50;50;01;50;01;"
+            + "1102;2102;5102;6102;GERAL;FAM;SEC;1.65;7.60;1.65;7.60;000001\n"
+            + "103;0003;PROD ALTO;22030000;;0;00;102;150.00;50;01;50;01;"
+            + "1102;2102;5102;6102;GERAL;FAM;SEC;1.65;7.60;1.65;7.60;000001\n"
+        )
+        norm = normalizar_importacao(importar_texto_csv(csv_bmweb))
+        val = validar_registros(norm, crt=CRT.REGIME_NORMAL, data_referencia=_DATA_VALIDA_MEIO)
+        erros_icms = [e for e in val.erros if e.coluna == "ICMSVENDA"]
+        self.assertEqual(len(erros_icms), 2)
+        self.assertIn("formato de data", erros_icms[0].mensagem)
+        self.assertEqual(erros_icms[0].id_registro, "101")
+        self.assertIn("faixa permitida", erros_icms[1].mensagem)
+
+        csv_dc = (
+            ";".join(COLUNAS_DATACASH)
+            + ";\n"
+            + "201;0010;PROD DC DATA;22030000;000;102;2026-05-20 0:00:00;50;01;50;01;0;0;0;0;"
+            + "1102;2102;5102;6102;0;GERAL;;000001;\n"
+        )
+        norm_dc = normalizar_importacao(importar_texto_csv(csv_dc))
+        self.assertEqual(len(norm_dc.erros), 1)
+        self.assertEqual(norm_dc.erros[0].coluna, "ALIQECF")
+        self.assertIn("formato de data", norm_dc.erros[0].mensagem)
 
     # --- R-002: Origem, CST e CSOSN por CRT ---
     def test_r002_crt1_crt2_crt3(self) -> None:
@@ -469,6 +541,35 @@ class TestRelatorioCSV(unittest.TestCase):
             self.assertEqual(rows[0]["nome_produto"], "'=CMD('calc')")
             self.assertEqual(rows[0]["versao_regras"], "2026.5")
             self.assertEqual(rows[0]["data_referencia"], "2026-12-31")
+
+    def test_exportacao_relatorio_inconsistencias_simplificado(self) -> None:
+        reg = _registro_base(
+            id_registro="55",
+            codigo="7890001",
+            nome="=CERVEJA PILSEN",
+            ncm="99999999",
+        )
+        res = validar_registros(
+            _normalizacao_de(reg),
+            crt=CRT.REGIME_NORMAL,
+            data_referencia=_DATA_VALIDA_FIM,
+        )
+        texto = gerar_texto_relatorio_inconsistencias_csv(res)
+        self.assertIn("ID;CÓDIGO;PRODUTO;INCONSISTÊNCIA LOCALIZADA", texto)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            saida = Path(tmpdir) / "inconsistencias.csv"
+            exportar_relatorio_inconsistencias_csv(res, saida)
+            self.assertTrue(saida.is_file())
+            with saida.open("r", encoding="utf-8-sig", newline="") as f:
+                rows = list(csv.DictReader(f, delimiter=";"))
+
+            self.assertGreaterEqual(len(rows), 1)
+            self.assertEqual(tuple(rows[0].keys()), COLUNAS_RELATORIO_INCONSISTENCIAS)
+            self.assertEqual(rows[0]["ID"], "55")
+            self.assertEqual(rows[0]["CÓDIGO"], "7890001")
+            self.assertEqual(rows[0]["PRODUTO"], "'=CERVEJA PILSEN")
+            self.assertIn("NCM inválido", rows[0]["INCONSISTÊNCIA LOCALIZADA"])
 
 
 class TestIntegracaoValidacaoAmostras(unittest.TestCase):

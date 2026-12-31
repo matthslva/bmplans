@@ -2,6 +2,29 @@
 
 Todas as mudanças relevantes do projeto **BM Plans** estão documentadas neste arquivo.
 
+## [0.2.0] - 2026-12-31
+
+### Adicionado
+- **Validação de NCM via Tabela IBPT (`T-015`)**:
+  - Incorporação da tabela `TabelaIBPTaxPE26.2.D.csv` em `bm_plans/validacao/tabelas/` (empacotada no executável via PyInstaller).
+  - Tratamento automático de zeros à esquerda ocultos (`zfill(8)`) antes da consulta na tabela IBPT e sinalização explícita de **NCM inválido** (não encontrado) e **NCM expirado** (vigência encerrada em relação à data de referência).
+- **Validação e Tratamento de `ICMSVENDA` e `ALIQECF` (`T-015`)**:
+  - Detecção explícita de valores convertidos para data pelo Excel (ex.: `2026-05-20 0:00:00`) e restrição ao formato numérico decimal válido entre `0.00` e `100.00`.
+  - Normalização decimal segura de `ICMSVENDA` em lote quando o texto já representa uma alíquota válida.
+- **Relatório de Inconsistências Pós-Validação (`T-015`)**:
+  - Nova exportação CSV dedicada (`exportar_relatorio_inconsistencias_csv`) com as colunas `ID`, `CÓDIGO`, `PRODUTO` e `INCONSISTÊNCIA LOCALIZADA`, acessível diretamente na tela principal e no menu `Arquivo`.
+- **Janela de Configurações e Cores nos Cards (`T-015`)**:
+  - Nova janela modal **Configurações** (menu superior e botão dedicado) para gerenciar todos os parâmetros de correção em lote.
+  - Cores dinâmicas nos visores numéricos dos cards (**Estruturais**, **Fiscais**, **Tributários** e **Visão Geral**) conforme categoria e severidade (erros, alertas ou zero inconsistências).
+
+### Corrigido
+- **Preenchimento Automático de CFOP via CSOSN (`T-015`)**:
+  - Correção da lógica R-006 em lote para preencher automaticamente `CFOPEI`, `CFOPEE`, `CFOPSI` e `CFOPSE` vazios a partir do `CSOSN` (ex.: `102` -> `1102;2102;5102;6102`, `500` -> `1403;2403;5405;6403`), inclusive utilizando os códigos recém-corrigidos com zeros à esquerda e fallback de `CSOSN` quando `CST` estiver vazio.
+- **Layout da Tela Principal sem Scroll (`T-015`)**:
+  - Reorganização compacta da interface gráfica para eliminar o scroll vertical na janela principal em monitores de resolução menor, mantendo rolagem apenas nas tabelas de dados.
+- **Formatação Decimal no DATACASH (`T-014`)**:
+  - Exportação de alíquotas `PISCREDITO`, `COFINSCREDITO`, `PISDEBITO` e `COFINSDEBITO` com vírgula decimal (`,`) também no layout **DATACASH**.
+
 ## [0.1.0] - 2026-12-30
 
 Reconstrução completa do projeto em arquitetura Python em camadas (`importacao -> normalizacao -> validacao -> correcao -> relatorio / interface`), com regras fiscais versionadas por vigência (`v2026.5`) e cobertura completa de testes automatizados.

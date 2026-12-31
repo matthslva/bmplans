@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal
 from enum import Enum
 
@@ -55,6 +56,7 @@ class ErroValidacao:
     correcao_sugerida: str = ""
     codigo_produto: str = ""
     nome_produto: str = ""
+    id_registro: str = ""
 
 
 _ZERO = Decimal("0")
@@ -87,15 +89,16 @@ def _erro(
         correcao_sugerida=correcao_sugerida,
         codigo_produto=reg.codigo or "",
         nome_produto=reg.nome or "",
+        id_registro=reg.id_registro or "",
     )
 
 
 def validar_r001_ncm_cest(
     reg: RegistroFiscalCanonico,
     catalogo: CatalogoRegras,
+    data_referencia: date | None = None,
 ) -> list[ErroValidacao]:
-    """R-001: Validação estrutural de NCM (obrigatório, 8 dígitos, não zeros) e CEST (opcional, 7 dígitos, não zeros)."""
-    del catalogo  # R-001 não valida contra tabelas externas.
+    """R-001: Validação de NCM (estrutura + tabela IBPT com zfill(8) e vigência) e CEST (7 dígitos)."""
     erros: list[ErroValidacao] = []
     ncm = reg.ncm
     cest = reg.cest
@@ -112,7 +115,7 @@ def validar_r001_ncm_cest(
                 correcao_sugerida="Informar NCM numérico com 8 dígitos diferente de zero (ex.: 22030000).",
             )
         )
-    elif len(ncm) != 8 or not ncm.isdigit():
+    elif not ncm.isdigit() or len(ncm) > 8:
         erros.append(
             _erro(
                 reg,
@@ -136,6 +139,59 @@ def validar_r001_ncm_cest(
                 correcao_sugerida="Informar NCM numérico com 8 dígitos diferente de zero (ex.: 22030000).",
             )
         )
+    else:
+        ncm_pad = ncm.zfill(8)
+        if len(ncm) < 8:
+            erros.append(
+                _erro(
+                    reg,
+                    coluna="CODIGONCM",
+                    valor_encontrado=ncm,
+                    id_regra="R-001",
+                    gravidade=Gravidade.ERRO,
+                    mensagem=(
+                        f"NCM com menos de 8 dígitos (zeros à esquerda ocultos): "
+                        f"encontrado '{ncm}'."
+                    ),
+                    correcao_sugerida=(
+                        f"Preencher com zeros à esquerda para 8 dígitos: '{ncm_pad}'."
+                    ),
+                )
+            )
+
+        if catalogo.ncm_ibpt_vigencias is not None:
+            vigencia = catalogo.ncm_ibpt_vigencias.get(ncm_pad)
+            versao_ibpt = f" (IBPT {catalogo.ibpt_versao})" if catalogo.ibpt_versao else ""
+            if vigencia is None:
+                erros.append(
+                    _erro(
+                        reg,
+                        coluna="CODIGONCM",
+                        valor_encontrado=ncm,
+                        id_regra="R-001",
+                        gravidade=Gravidade.ERRO,
+                        mensagem=(
+                            f"NCM inválido: código '{ncm_pad}' não encontrado na tabela IBPT{versao_ibpt}."
+                        ),
+                        correcao_sugerida="Substituir por NCM vigente na tabela oficial TIPI/IBPT.",
+                    )
+                )
+            elif data_referencia is not None and data_referencia > vigencia[1]:
+                fim_br = vigencia[1].strftime("%d/%m/%Y")
+                erros.append(
+                    _erro(
+                        reg,
+                        coluna="CODIGONCM",
+                        valor_encontrado=ncm,
+                        id_regra="R-001",
+                        gravidade=Gravidade.ERRO,
+                        mensagem=(
+                            f"NCM expirado: código '{ncm_pad}' teve vigência encerrada em {fim_br} "
+                            f"na tabela IBPT{versao_ibpt}."
+                        ),
+                        correcao_sugerida="Atualizar o NCM para um código vigente na tabela TIPI/IBPT.",
+                    )
+                )
 
     if cest is not None:
         if len(cest) != 7 or not cest.isdigit():
@@ -553,25 +609,49 @@ def obter_grupo_r006(
     reg: RegistroFiscalCanonico,
     crt: CRT,
     catalogo: CatalogoRegras,
+    *,
+    cst_override: str | None = None,
+    csosn_override: str | None = None,
 ) -> tuple[str | None, dict[str, str] | None, frozenset[str]]:
-    """Retorna ('normal'|'st', cfops_esperados, cfopse_alternativos) conforme R-006."""
+    """Retorna ('normal'|'st', cfops_esperados, cfopse_alternativos) conforme R-006.
+
+    Em CRT 1 prioriza CSOSN; em CRT 2/3 prioriza CST ICMS e faz fallback para CSOSN
+    quando o CST não está preenchido/mapeado mas o CSOSN é válido na matriz.
+    """
     matriz = catalogo.matriz_cfop_r006
     if matriz is None:
         return None, None, frozenset()
 
-    if crt is CRT.SIMPLES_NACIONAL:
-        codigo = reg.csosn
-        if codigo in matriz.normal.csosn:
+    csosn = csosn_override if csosn_override is not None else reg.csosn
+    cst = cst_override if cst_override is not None else reg.cst_icms
+
+    def _por_csosn(cod: str | None) -> tuple[str | None, dict[str, str] | None, frozenset[str]]:
+        if cod in matriz.normal.csosn:
             return "normal", matriz.normal.cfops, matriz.normal.cfopse_alternativos
-        if codigo in matriz.st.csosn:
+        if cod in matriz.st.csosn:
             return "st", matriz.st.cfops, matriz.st.cfopse_alternativos
         return None, None, frozenset()
 
-    codigo = reg.cst_icms
-    if codigo in matriz.normal.cst:
-        return "normal", matriz.normal.cfops, matriz.normal.cfopse_alternativos
-    if codigo in matriz.st.cst:
-        return "st", matriz.st.cfops, matriz.st.cfopse_alternativos
+    def _por_cst(cod: str | None) -> tuple[str | None, dict[str, str] | None, frozenset[str]]:
+        if cod in matriz.normal.cst:
+            return "normal", matriz.normal.cfops, matriz.normal.cfopse_alternativos
+        if cod in matriz.st.cst:
+            return "st", matriz.st.cfops, matriz.st.cfopse_alternativos
+        return None, None, frozenset()
+
+    if crt is CRT.SIMPLES_NACIONAL:
+        res = _por_csosn(csosn)
+        if res[0] is not None:
+            return res
+        if not csosn or csosn == "000":
+            return _por_cst(cst)
+        return None, None, frozenset()
+
+    res = _por_cst(cst)
+    if res[0] is not None:
+        return res
+    if not cst:
+        return _por_csosn(csosn)
     return None, None, frozenset()
 
 

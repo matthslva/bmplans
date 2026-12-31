@@ -15,6 +15,7 @@ from bm_plans.modelos import (
     ResultadoImportacao,
     ResultadoNormalizacao,
 )
+from bm_plans.normalizacao.conversores import normalizar_icms_venda
 from bm_plans.relatorio.csv_relatorio import neutralizar_formula_csv
 from bm_plans.validacao.catalogo import (
     CRT,
@@ -300,7 +301,21 @@ def corrigir_em_lote(
                     )
 
         if opts.aplicar_matriz_cfop_r006 and r006_vigente and reg is not None:
-            grupo, cfops_esperados, cfopse_alts = obter_grupo_r006(reg, crt_enum, cat)
+            cst_atual_bruto = novos_valores.get("CST", "").strip().replace(".", "")
+            if importacao.layout is LayoutOrigem.DATACASH and len(cst_atual_bruto) == 3 and cst_atual_bruto.isdigit():
+                cst_para_r006: str | None = cst_atual_bruto[1:]
+            else:
+                cst_para_r006 = cst_atual_bruto or None
+            csosn_atual_bruto = novos_valores.get("CSOSN", "").strip().replace(".", "")
+            csosn_para_r006: str | None = csosn_atual_bruto or None
+
+            grupo, cfops_esperados, cfopse_alts = obter_grupo_r006(
+                reg,
+                crt_enum,
+                cat,
+                cst_override=cst_para_r006,
+                csosn_override=csosn_para_r006,
+            )
             if grupo is not None and cfops_esperados is not None:
                 rotulo = "Normal" if grupo == "normal" else "ICMS-ST"
                 for col in _COLUNAS_CFOP:
@@ -310,7 +325,8 @@ def corrigir_em_lote(
                     atual_limpo = atual_bruto.strip().replace(".", "")
 
                     if (
-                        not opts.sobrescrever_operacoes_especificas
+                        atual_limpo
+                        and not opts.sobrescrever_operacoes_especificas
                         and eh_cfop_operacao_especifica(atual_limpo, cat)
                     ):
                         preservadas += 1
@@ -335,6 +351,25 @@ def corrigir_em_lote(
                                 valor_anterior=atual_bruto,
                                 valor_novo=alvo,
                                 motivo=f"R-006 ({rotulo} / CRT {crt_enum.value})",
+                            )
+                        )
+
+        if "ICMSVENDA" in novos_valores:
+            atual_icms = novos_valores["ICMSVENDA"]
+            if atual_icms.strip():
+                icms_dec, icms_erro = normalizar_icms_venda(atual_icms)
+                if icms_erro is None and icms_dec is not None:
+                    icms_fmt = f"{icms_dec:.2f}"
+                    if atual_icms != icms_fmt:
+                        novos_valores["ICMSVENDA"] = icms_fmt
+                        alteracoes.append(
+                            AlteracaoLote(
+                                linha=linha_bruta.numero_linha,
+                                codigo_produto=codigo_prod,
+                                coluna="ICMSVENDA",
+                                valor_anterior=atual_icms,
+                                valor_novo=icms_fmt,
+                                motivo="Normalização decimal de ICMSVENDA",
                             )
                         )
 
