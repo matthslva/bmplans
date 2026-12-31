@@ -39,7 +39,9 @@ from bm_plans.relatorio import (
     neutralizar_formula_csv,
 )
 from bm_plans.validacao import (
+    ALIQUOTAS_ICMS_INTERNA_POR_UF,
     CRT,
+    UF_PADRAO,
     CatalogoError,
     CatalogoRegras,
     CategoriaApontamento,
@@ -54,9 +56,11 @@ from bm_plans.validacao import (
 
 __all__ = [
     "__version__",
+    "ALIQUOTAS_ICMS_INTERNA_POR_UF",
     "COLUNAS_RELATORIO",
     "COLUNAS_RELATORIO_INCONSISTENCIAS",
     "CRT",
+    "UF_PADRAO",
     "AlteracaoLote",
     "ArquivoInvalidoError",
     "BMPlansError",

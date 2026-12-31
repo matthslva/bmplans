@@ -6,15 +6,19 @@ import csv
 import tempfile
 import unittest
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 
 from bm_plans import (
+    ALIQUOTAS_ICMS_INTERNA_POR_UF,
     CRT,
+    UF_PADRAO,
     CategoriaApontamento,
     Gravidade,
     OpcoesCorrecaoLote,
     RegimeNormalTipo,
     __version__,
+    carregar_catalogo,
     comparar_com_modelo,
     corrigir_em_lote,
     exportar_planilha_corrigida_csv,
@@ -443,6 +447,84 @@ class TestRegraR006ECorrecaoLote(unittest.TestCase):
             self.assertEqual(l2["CFOPSI"], "5405")
             self.assertEqual(l2["CFOPSE"], "6403")
 
+    def test_preenchimento_icms_cst000_crt3_bmweb_e_datacash(self) -> None:
+        cat = carregar_catalogo(2026)
+        self.assertEqual(len(cat.aliquotas_icms_uf), 27)
+        self.assertEqual(cat.aliquota_icms_para_uf(UF_PADRAO), Decimal("20.50"))
+        self.assertEqual(ALIQUOTAS_ICMS_INTERNA_POR_UF["PE"], Decimal("20.50"))
+
+        # BMWEB: CST 000 (ORIGEM=0 + CST=00) vazio/zerado -> preenche 20.50 (PE);
+        # linha 3 já tem 18.00 -> preserva; linha 4 CST 60 zerado -> não preenche;
+        # linha 5 ORIGEM=1 + CST=00 (CST 100) zerado -> não preenche
+        csv_bmweb = (
+            ";".join(COLUNAS_BMWEB)
+            + "\n"
+            + "1;0001;CST000 VAZIO;22030000;;0;00;102;;50;01;50;01;"
+            + "1102;2102;5102;6102;GERAL;FAM;SEC;0;0;0;0;000001\n"
+            + "2;0002;CST000 ZERO;22030000;;0;00;102;0,00;50;01;50;01;"
+            + "1102;2102;5102;6102;GERAL;FAM;SEC;0;0;0;0;000001\n"
+            + "3;0003;CST000 PREENCH;22030000;;0;00;102;18.00;50;01;50;01;"
+            + "1102;2102;5102;6102;GERAL;FAM;SEC;0;0;0;0;000001\n"
+            + "4;0004;CST60 ZERO;22030000;;0;60;500;0.00;50;01;50;01;"
+            + "1403;2403;5405;6403;GERAL;FAM;SEC;0;0;0;0;000001\n"
+            + "5;0005;CST100 ZERO;22030000;;1;00;102;0.00;50;01;50;01;"
+            + "1102;2102;5102;6102;GERAL;FAM;SEC;0;0;0;0;000001\n"
+        )
+        imp_b = importar_texto_csv(csv_bmweb)
+        norm_b = normalizar_importacao(imp_b)
+
+        # Padrão PE (20.50) em CRT 3
+        corr_pe = corrigir_em_lote(imp_b, norm_b, crt=CRT.REGIME_NORMAL, data_referencia=_DATA_REF)
+        self.assertEqual(corr_pe.linhas_corrigidas[0].valores["ICMSVENDA"], "20.50")
+        self.assertEqual(corr_pe.linhas_corrigidas[1].valores["ICMSVENDA"], "20.50")
+        self.assertEqual(corr_pe.linhas_corrigidas[2].valores["ICMSVENDA"], "18.00")
+        self.assertEqual(corr_pe.linhas_corrigidas[3].valores["ICMSVENDA"], "0.00")
+        self.assertEqual(corr_pe.linhas_corrigidas[4].valores["ICMSVENDA"], "0.00")
+
+        # Sobrescrita de UF (SP = 18.00) e valor manual (22.00)
+        corr_sp = corrigir_em_lote(
+            imp_b,
+            norm_b,
+            crt=CRT.REGIME_NORMAL,
+            data_referencia=_DATA_REF,
+            opcoes=OpcoesCorrecaoLote(uf_icms="SP"),
+        )
+        self.assertEqual(corr_sp.linhas_corrigidas[0].valores["ICMSVENDA"], "18.00")
+
+        corr_manual = corrigir_em_lote(
+            imp_b,
+            norm_b,
+            crt=CRT.REGIME_NORMAL,
+            data_referencia=_DATA_REF,
+            opcoes=OpcoesCorrecaoLote(uf_icms="PE", aliquota_icms_padrao=Decimal("22.00")),
+        )
+        self.assertEqual(corr_manual.linhas_corrigidas[0].valores["ICMSVENDA"], "22.00")
+
+        # Em CRT 1 (Simples Nacional), não preenche ICMSVENDA
+        corr_sn = corrigir_em_lote(imp_b, norm_b, crt=CRT.SIMPLES_NACIONAL, data_referencia=_DATA_REF)
+        self.assertEqual(corr_sn.linhas_corrigidas[0].valores["ICMSVENDA"], "")
+
+        # DATACASH: CST=000 com ALIQECF='0000' ou '' -> preenche '2050' (PE) ou '1800' (SP)
+        csv_dc = (
+            ";".join(COLUNAS_DATACASH)
+            + ";\n"
+            + "10;0010;DC CST000 ZERO;22030000;000;102;0000;50;01;50;01;0;0;0;0;"
+            + "1102;2102;5102;6102;0;GERAL;;000001;\n"
+            + "11;0011;DC CST000 VAZIO;22030000;000;102;;50;01;50;01;0;0;0;0;"
+            + "1102;2102;5102;6102;0;GERAL;;000001;\n"
+            + "12;0012;DC CST000 1200;22030000;000;102;1200;50;01;50;01;0;0;0;0;"
+            + "1102;2102;5102;6102;0;GERAL;;000001;\n"
+            + "13;0013;DC CST060 FF;22030000;060;500;FF;70;04;70;04;0;0;0;0;"
+            + "1403;2403;5405;6403;104;GERAL;2200100;000001;\n"
+        )
+        imp_d = importar_texto_csv(csv_dc)
+        norm_d = normalizar_importacao(imp_d)
+        corr_dc = corrigir_em_lote(imp_d, norm_d, crt=CRT.REGIME_NORMAL, data_referencia=_DATA_REF)
+        self.assertEqual(corr_dc.linhas_corrigidas[0].valores["ALIQECF"], "2050")
+        self.assertEqual(corr_dc.linhas_corrigidas[1].valores["ALIQECF"], "2050")
+        self.assertEqual(corr_dc.linhas_corrigidas[2].valores["ALIQECF"], "1200")
+        self.assertEqual(corr_dc.linhas_corrigidas[3].valores["ALIQECF"], "FF")
+
 
 class TestAssetsEInterface(unittest.TestCase):
     def test_icones_gerados_a_partir_da_logo(self) -> None:
@@ -483,6 +565,16 @@ class TestAssetsEInterface(unittest.TestCase):
             # Tela principal sem scroll externo e botão único de Configurações com engrenagem
             self.assertFalse(hasattr(app, "_main_canvas"))
             self.assertIn("\u2699", app._btn_configuracoes.cget("text"))
+
+            # UF padrão PE (20.50%), troca de UF atualiza alíquota e permite edição manual
+            self.assertEqual(app._var_uf_icms.get(), "PE")
+            self.assertEqual(app._var_aliq_icms_padrao.get(), "20.50")
+            app._var_uf_icms.set("SP")
+            app._ao_mudar_uf()
+            self.assertEqual(app._var_aliq_icms_padrao.get(), "18.00")
+            app._var_aliq_icms_padrao.set("21.50")
+            self.assertEqual(app._opcoes_lote_atuais().aliquota_icms_padrao, Decimal("21.50"))
+
             app._abrir_configuracoes()
             self.assertIsNotNone(app._janela_config)
             assert app._janela_config is not None

@@ -21,6 +21,7 @@ from bm_plans.erros import BMPlansError
 from bm_plans.importacao import importar_csv
 from bm_plans.modelos import ResultadoImportacao, ResultadoNormalizacao
 from bm_plans.normalizacao import normalizar_importacao
+from bm_plans.normalizacao.conversores import normalizar_icms_venda
 from bm_plans.relatorio import (
     exportar_relatorio_csv,
     exportar_relatorio_inconsistencias_csv,
@@ -28,6 +29,7 @@ from bm_plans.relatorio import (
 )
 from bm_plans.validacao import (
     CRT,
+    UF_PADRAO,
     CategoriaApontamento,
     Gravidade,
     RegimeNormalTipo,
@@ -139,6 +141,10 @@ class BMPlansApp(tk.Tk):
         self._var_opt_zeros_esq = tk.BooleanVar(value=True)
         self._var_opt_aliquotas_pis_cofins = tk.BooleanVar(value=False)
         self._var_opt_virgula_bmweb = tk.BooleanVar(value=True)
+        self._var_opt_icms_cst000 = tk.BooleanVar(value=True)
+        self._var_uf_icms = tk.StringVar(value=UF_PADRAO)
+        aliq_ini = self._catalogo.aliquota_icms_para_uf(UF_PADRAO)
+        self._var_aliq_icms_padrao = tk.StringVar(value=f"{aliq_ini:.2f}")
         self._var_resumo_opcoes = tk.StringVar(value="")
 
         self._janela_config: tk.Toplevel | None = None
@@ -447,7 +453,7 @@ class BMPlansApp(tk.Tk):
             command=lambda: self._var_modelo.set(""),
         ).grid(row=0, column=6, sticky="w")
 
-        # Linha 2: CRT, Data de Referência e Botão Validar
+        # Linha 2: CRT, UF, ICMS CST 000, Data de Referência e Botão Validar
         row2 = tk.Frame(card, bg=COR_SUPERFICIE)
         row2.pack(fill="x")
         row2.columnconfigure(1, weight=1)
@@ -464,18 +470,53 @@ class BMPlansApp(tk.Tk):
             textvariable=self._var_crt,
             values=list(_OPCOES_CRT.keys()),
             state="readonly",
-            width=34,
-        ).grid(row=0, column=1, sticky="ew", padx=(0, 12))
+            width=30,
+        ).grid(row=0, column=1, sticky="ew", padx=(0, 10))
 
         tk.Label(
             row2,
-            text="Data de referência:",
+            text="UF:",
             bg=COR_SUPERFICIE,
             fg=COR_TEXTO,
             font=("Segoe UI", 9, "bold"),
-        ).grid(row=0, column=2, sticky="w", padx=(0, 6))
-        ttk.Entry(row2, textvariable=self._var_data, width=12).grid(
-            row=0, column=3, sticky="w", padx=(0, 12)
+        ).grid(row=0, column=2, sticky="w", padx=(0, 4))
+        cb_uf = ttk.Combobox(
+            row2,
+            textvariable=self._var_uf_icms,
+            values=sorted(self._catalogo.aliquotas_icms_uf.keys()),
+            state="readonly",
+            width=4,
+        )
+        cb_uf.grid(row=0, column=3, sticky="w", padx=(0, 10))
+        cb_uf.bind("<<ComboboxSelected>>", self._ao_mudar_uf)
+
+        tk.Label(
+            row2,
+            text="ICMS (CST 000):",
+            bg=COR_SUPERFICIE,
+            fg=COR_TEXTO,
+            font=("Segoe UI", 9, "bold"),
+        ).grid(row=0, column=4, sticky="w", padx=(0, 4))
+        ent_icms = ttk.Entry(row2, textvariable=self._var_aliq_icms_padrao, width=7)
+        ent_icms.grid(row=0, column=5, sticky="w", padx=(0, 2))
+        ent_icms.bind("<FocusOut>", lambda _e: self._atualizar_resumo_opcoes())
+        tk.Label(
+            row2,
+            text="%",
+            bg=COR_SUPERFICIE,
+            fg=COR_TEXTO_SUAVE,
+            font=("Segoe UI", 9),
+        ).grid(row=0, column=6, sticky="w", padx=(0, 10))
+
+        tk.Label(
+            row2,
+            text="Data ref.:",
+            bg=COR_SUPERFICIE,
+            fg=COR_TEXTO,
+            font=("Segoe UI", 9, "bold"),
+        ).grid(row=0, column=7, sticky="w", padx=(0, 4))
+        ttk.Entry(row2, textvariable=self._var_data, width=11).grid(
+            row=0, column=8, sticky="w", padx=(0, 10)
         )
 
         ttk.Button(
@@ -483,7 +524,7 @@ class BMPlansApp(tk.Tk):
             text="Validar Planilha",
             style="Primary.TButton",
             command=self._executar_validacao,
-        ).grid(row=0, column=4, sticky="e")
+        ).grid(row=0, column=9, sticky="e")
 
         self._lbl_modelo_info = tk.Label(
             card,
@@ -747,6 +788,13 @@ class BMPlansApp(tk.Tk):
         frame_tv.rowconfigure(0, weight=1)
         frame_tv.columnconfigure(0, weight=1)
 
+    def _ao_mudar_uf(self, _event: tk.Event[tk.Misc] | None = None) -> None:
+        uf = self._var_uf_icms.get().strip().upper()
+        if uf in self._catalogo.aliquotas_icms_uf:
+            aliq = self._catalogo.aliquotas_icms_uf[uf]
+            self._var_aliq_icms_padrao.set(f"{aliq:.2f}")
+        self._atualizar_resumo_opcoes()
+
     def _atualizar_resumo_opcoes(self) -> None:
         ativas: list[str] = []
         if self._var_opt_r006.get():
@@ -757,6 +805,10 @@ class BMPlansApp(tk.Tk):
             ativas.append("ST interestadual 6404")
         if self._var_opt_zeros_esq.get():
             ativas.append("Zeros à esquerda")
+        if self._var_opt_icms_cst000.get():
+            uf = self._var_uf_icms.get().strip().upper() or UF_PADRAO
+            aliq_txt = self._var_aliq_icms_padrao.get().strip() or "20.50"
+            ativas.append(f"ICMS CST 000 ({uf}: {aliq_txt}%)")
         if self._var_opt_aliquotas_pis_cofins.get():
             ativas.append("Alíquotas PIS/COFINS (R-004)")
         if self._var_opt_virgula_bmweb.get():
@@ -779,7 +831,7 @@ class BMPlansApp(tk.Tk):
         win.resizable(False, False)
         self._janela_config = win
 
-        largura, altura = 640, 440
+        largura, altura = 650, 500
         pos_x = self.winfo_rootx() + max(20, (self.winfo_width() - largura) // 2)
         pos_y = self.winfo_rooty() + max(20, (self.winfo_height() - altura) // 2)
         win.geometry(f"{largura}x{altura}+{pos_x}+{pos_y}")
@@ -825,6 +877,11 @@ class BMPlansApp(tk.Tk):
                 "Preencher zeros à esquerda em códigos curtos (NCM, CEST e CSTs)",
                 "Completa com '0' à esquerda: NCM (8), CEST (7), CST (2 BMWEB / 3 DATACASH) e CST PIS/COFINS (2).",
                 self._var_opt_zeros_esq,
+            ),
+            (
+                "Preencher alíquota ICMS padrão para CRT 3 + CST 000 (ICMSVENDA / ALIQECF)",
+                "Quando CRT 3 e CST 000 estiverem com ICMSVENDA (BMWEB) ou ALIQECF (DATACASH) vazio ou zerado, aplica a alíquota da UF selecionada.",
+                self._var_opt_icms_cst000,
             ),
             (
                 "Preencher alíquotas de PIS/COFINS automaticamente (R-004) conforme CRT e CST",
@@ -1032,6 +1089,16 @@ class BMPlansApp(tk.Tk):
         )
 
     def _opcoes_lote_atuais(self) -> OpcoesCorrecaoLote:
+        uf = self._var_uf_icms.get().strip().upper() or UF_PADRAO
+        aliq_icms = None
+        if self._var_opt_icms_cst000.get():
+            texto_aliq = self._var_aliq_icms_padrao.get().strip()
+            if texto_aliq:
+                aliq_icms, erro_icms = normalizar_icms_venda(texto_aliq)
+                if erro_icms is not None:
+                    raise ValueError(
+                        erro_icms.replace("ICMSVENDA", "Alíquota ICMS padrão (CST 000)")
+                    )
         return OpcoesCorrecaoLote(
             aplicar_matriz_cfop_r006=self._var_opt_r006.get(),
             sobrescrever_operacoes_especificas=self._var_opt_especificas.get(),
@@ -1039,6 +1106,9 @@ class BMPlansApp(tk.Tk):
             preencher_zeros_esquerda=self._var_opt_zeros_esq.get(),
             preencher_aliquotas_pis_cofins=self._var_opt_aliquotas_pis_cofins.get(),
             formatar_pis_cofins_virgula_bmweb=self._var_opt_virgula_bmweb.get(),
+            preencher_aliquota_icms_cst000=self._var_opt_icms_cst000.get(),
+            uf_icms=uf,
+            aliquota_icms_padrao=aliq_icms,
         )
 
     def _previsualizar_correcao(self, *, silencioso: bool = False) -> None:
@@ -1047,13 +1117,19 @@ class BMPlansApp(tk.Tk):
                 messagebox.showwarning("BM Plans", "Valide uma planilha primeiro.")
             return
 
+        try:
+            opcoes = self._opcoes_lote_atuais()
+        except ValueError as exc:
+            messagebox.showerror("Configuração de ICMS inválida", str(exc))
+            return
+
         resultado = corrigir_em_lote(
             self._importacao_cliente,
             self._normalizacao,
             crt=self._crt_atual,
             data_referencia=self._data_ref_atual,
             regime_normal=self._regime_normal_atual,
-            opcoes=self._opcoes_lote_atuais(),
+            opcoes=opcoes,
             catalogo=self._catalogo,
         )
         self._correcao = resultado

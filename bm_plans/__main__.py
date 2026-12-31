@@ -16,8 +16,9 @@ from bm_plans.correcao import (
 from bm_plans.erros import BMPlansError
 from bm_plans.importacao import importar_csv
 from bm_plans.normalizacao import normalizar_importacao
+from bm_plans.normalizacao.conversores import normalizar_icms_venda
 from bm_plans.relatorio import exportar_relatorio_csv
-from bm_plans.validacao import validar_registros
+from bm_plans.validacao import UF_PADRAO, validar_registros
 
 
 def _parse_data_referencia(texto: str) -> date:
@@ -88,6 +89,20 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Na correção em lote, preenche automaticamente PISDEBITO/COFINSDEBITO/PISCREDITO/COFINSCREDITO (R-004).",
     )
+    parser.add_argument(
+        "--uf",
+        default=UF_PADRAO,
+        help="UF para alíquota interna padrão de ICMS em CRT 3 + CST 000 (padrão: PE = 20.50%%).",
+    )
+    parser.add_argument(
+        "--aliquota-icms-padrao",
+        help="Sobrescreve a alíquota interna padrão de ICMS (%%) para CRT 3 + CST 000 (ex.: 20.50).",
+    )
+    parser.add_argument(
+        "--sem-icms-cst000",
+        action="store_true",
+        help="Desativa o preenchimento automático de ICMSVENDA/ALIQECF para CRT 3 + CST 000 na correção em lote.",
+    )
     args = parser.parse_args(argv)
 
     if args.gui or args.arquivo is None:
@@ -151,16 +166,31 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Relatório CSV gerado em: {destino}")
 
         if args.corrigir_saida:
-            correcao = corrigir_em_lote(
-                importacao,
-                normalizacao,
-                crt=args.crt,
-                data_referencia=data_ref,
-                regime_normal=args.regime_normal,
-                opcoes=OpcoesCorrecaoLote(
-                    preencher_aliquotas_pis_cofins=args.preencher_aliquotas_pis_cofins
-                ),
-            )
+            aliq_icms_cli = None
+            if args.aliquota_icms_padrao:
+                aliq_icms_cli, err_icms = normalizar_icms_venda(
+                    args.aliquota_icms_padrao
+                )
+                if err_icms is not None:
+                    print(f"Erro: {err_icms}", file=sys.stderr)
+                    return 1
+            try:
+                correcao = corrigir_em_lote(
+                    importacao,
+                    normalizacao,
+                    crt=args.crt,
+                    data_referencia=data_ref,
+                    regime_normal=args.regime_normal,
+                    opcoes=OpcoesCorrecaoLote(
+                        preencher_aliquotas_pis_cofins=args.preencher_aliquotas_pis_cofins,
+                        preencher_aliquota_icms_cst000=not args.sem_icms_cst000,
+                        uf_icms=args.uf,
+                        aliquota_icms_padrao=aliq_icms_cli,
+                    ),
+                )
+            except (BMPlansError, ValueError) as exc:
+                print(f"Erro: {exc}", file=sys.stderr)
+                return 1
             destino_corr = exportar_planilha_corrigida_csv(
                 correcao, args.corrigir_saida
             )

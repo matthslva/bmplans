@@ -1,7 +1,9 @@
 """Camada de validação fiscal determinística (R-001 a R-006)."""
 
 from bm_plans.validacao.catalogo import (
+    ALIQUOTAS_ICMS_INTERNA_POR_UF,
     CRT,
+    UF_PADRAO,
     CatalogoError,
     CatalogoRegras,
     MatrizCFOPGrupo,
@@ -28,8 +30,10 @@ from bm_plans.validacao.regras import (
 )
 
 __all__ = [
+    "ALIQUOTAS_ICMS_INTERNA_POR_UF",
     "CATEGORIA_POR_REGRA",
     "CRT",
+    "UF_PADRAO",
     "CatalogoError",
     "CatalogoRegras",
     "CategoriaApontamento",

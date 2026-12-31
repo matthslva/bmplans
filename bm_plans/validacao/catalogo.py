@@ -5,8 +5,9 @@ from __future__ import annotations
 import csv
 import json
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
+from decimal import Decimal
 from enum import Enum, IntEnum
 from functools import lru_cache
 from pathlib import Path
@@ -14,6 +15,37 @@ from pathlib import Path
 from bm_plans.erros import BMPlansError
 
 _ARQUIVO_IBPT_PADRAO = "TabelaIBPTaxPE26.2.D.csv"
+UF_PADRAO = "PE"
+
+ALIQUOTAS_ICMS_INTERNA_POR_UF: dict[str, Decimal] = {
+    "AC": Decimal("19.00"),
+    "AL": Decimal("19.00"),
+    "AM": Decimal("20.00"),
+    "AP": Decimal("18.00"),
+    "BA": Decimal("20.50"),
+    "CE": Decimal("20.00"),
+    "DF": Decimal("20.00"),
+    "ES": Decimal("17.00"),
+    "GO": Decimal("19.00"),
+    "MA": Decimal("23.00"),
+    "MG": Decimal("18.00"),
+    "MS": Decimal("17.00"),
+    "MT": Decimal("17.00"),
+    "PA": Decimal("19.00"),
+    "PB": Decimal("20.00"),
+    "PE": Decimal("20.50"),
+    "PI": Decimal("22.50"),
+    "PR": Decimal("19.50"),
+    "RJ": Decimal("20.00"),
+    "RN": Decimal("20.00"),
+    "RO": Decimal("19.50"),
+    "RR": Decimal("20.00"),
+    "RS": Decimal("17.00"),
+    "SC": Decimal("17.00"),
+    "SE": Decimal("19.00"),
+    "SP": Decimal("18.00"),
+    "TO": Decimal("20.00"),
+}
 
 
 def _obter_pasta_tabelas() -> Path:
@@ -96,6 +128,18 @@ class CatalogoRegras:
     matriz_cfop_r006: MatrizCFOPR006 | None = None
     ncm_ibpt_vigencias: dict[str, tuple[date, date]] | None = None
     ibpt_versao: str | None = None
+    aliquotas_icms_uf: dict[str, Decimal] = field(
+        default_factory=lambda: dict(ALIQUOTAS_ICMS_INTERNA_POR_UF)
+    )
+
+    def aliquota_icms_para_uf(self, uf: str) -> Decimal:
+        """Retorna a alíquota interna padrão de ICMS para a UF informada."""
+        sigla = uf.strip().upper()
+        if sigla not in self.aliquotas_icms_uf:
+            raise ValueError(
+                f"UF inválida: '{uf}'. Informe uma sigla válida (ex.: PE, SP, RJ)."
+            )
+        return self.aliquotas_icms_uf[sigla]
 
     def regra_vigente(self, id_regra: str, data_referencia: date) -> bool:
         """Verifica se a regra existe no catálogo e está vigente na data informada."""
@@ -230,10 +274,31 @@ def carregar_catalogo(origem: str | Path | int = 2026) -> CatalogoRegras:
     ibpt_arquivo = dados.get("tabela_ibpt", _ARQUIVO_IBPT_PADRAO)
     ncm_ibpt_vigencias: dict[str, tuple[date, date]] | None = None
     ibpt_versao: str | None = None
+    aliquotas_icms_uf: dict[str, Decimal] = field(
+        default_factory=lambda: dict(ALIQUOTAS_ICMS_INTERNA_POR_UF)
+    )
+
+    def aliquota_icms_para_uf(self, uf: str) -> Decimal:
+        """Retorna a alíquota interna padrão de ICMS para a UF informada."""
+        sigla = uf.strip().upper()
+        if sigla not in self.aliquotas_icms_uf:
+            raise ValueError(
+                f"UF inválida: '{uf}'. Informe uma sigla válida (ex.: PE, SP, RJ)."
+            )
+        return self.aliquotas_icms_uf[sigla]
     if ibpt_arquivo:
         caminho_ibpt = _obter_pasta_tabelas() / str(ibpt_arquivo)
         if caminho_ibpt.is_file():
             ncm_ibpt_vigencias, ibpt_versao = carregar_tabela_ibpt(caminho_ibpt)
+
+    aliquotas_uf_bruto = dados.get("aliquotas_icms_uf")
+    if isinstance(aliquotas_uf_bruto, dict) and aliquotas_uf_bruto:
+        aliquotas_icms_uf = {
+            str(k).strip().upper(): Decimal(str(v))
+            for k, v in aliquotas_uf_bruto.items()
+        }
+    else:
+        aliquotas_icms_uf = dict(ALIQUOTAS_ICMS_INTERNA_POR_UF)
 
     return CatalogoRegras(
         versao=str(dados["versao"]),
@@ -250,4 +315,5 @@ def carregar_catalogo(origem: str | Path | int = 2026) -> CatalogoRegras:
         matriz_cfop_r006=matriz_cfop_r006,
         ncm_ibpt_vigencias=ncm_ibpt_vigencias,
         ibpt_versao=ibpt_versao,
+        aliquotas_icms_uf=aliquotas_icms_uf,
     )

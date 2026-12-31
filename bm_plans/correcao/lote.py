@@ -18,7 +18,9 @@ from bm_plans.modelos import (
 from bm_plans.normalizacao.conversores import normalizar_icms_venda
 from bm_plans.relatorio.csv_relatorio import neutralizar_formula_csv
 from bm_plans.validacao.catalogo import (
+    ALIQUOTAS_ICMS_INTERNA_POR_UF,
     CRT,
+    UF_PADRAO,
     CatalogoRegras,
     RegimeNormalTipo,
     carregar_catalogo,
@@ -66,6 +68,9 @@ class OpcoesCorrecaoLote:
     preencher_zeros_esquerda: bool = True
     preencher_aliquotas_pis_cofins: bool = False
     formatar_pis_cofins_virgula_bmweb: bool = True
+    preencher_aliquota_icms_cst000: bool = True
+    uf_icms: str = UF_PADRAO
+    aliquota_icms_padrao: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -235,6 +240,55 @@ def _rotulo_regime(crt: CRT, regime_normal: RegimeNormalTipo | None) -> str:
     return f"CRT {crt.value}"
 
 
+def _esta_vazio_ou_zerado(valor: str) -> bool:
+    """Retorna True quando o valor está vazio ou representa zero ('0', '0.00', '0,00', '0000')."""
+    limpo = valor.strip()
+    if not limpo:
+        return True
+    sem_sep = limpo.replace(".", "").replace(",", "")
+    return sem_sep.isdigit() and set(sem_sep) == {"0"}
+
+
+def _eh_cst_000(layout: LayoutOrigem, valores: dict[str, str]) -> bool:
+    """Identifica CST 000 (Origem 0 + Tributada integralmente 00) em BMWEB e DATACASH."""
+    cst = valores.get("CST", "").strip()
+    if layout is LayoutOrigem.DATACASH:
+        return cst == "000"
+    if cst == "000":
+        return True
+    origem = valores.get("ORIGEM", "").strip()
+    return origem == "0" and cst == "00"
+
+
+def _formatar_aliquota_icms_layout(aliquota: Decimal, layout: LayoutOrigem) -> str:
+    """Formata a alíquota ICMS conforme o layout ('20.50' no BMWEB, '2050' no DATACASH)."""
+    quant = aliquota.quantize(Decimal("0.01"))
+    if layout is LayoutOrigem.DATACASH:
+        centesimos = int((quant * Decimal("100")).quantize(Decimal("1")))
+        return f"{centesimos:04d}"
+    return f"{quant:.2f}"
+
+
+def _resolver_aliquota_icms_padrao(
+    opcoes: OpcoesCorrecaoLote,
+    catalogo: CatalogoRegras,
+) -> tuple[str, Decimal]:
+    """Resolve UF normalizada e alíquota ICMS padrão para CRT 3 + CST 000."""
+    uf_norm = (opcoes.uf_icms or UF_PADRAO).strip().upper()
+    if opcoes.aliquota_icms_padrao is not None:
+        aliq = Decimal(opcoes.aliquota_icms_padrao).quantize(Decimal("0.01"))
+        if aliq < _ALIQ_ZERO or aliq > Decimal("100.00"):
+            raise ValueError(
+                f"Alíquota ICMS padrão fora da faixa permitida (0% a 100%): '{opcoes.aliquota_icms_padrao}'."
+            )
+        return uf_norm, aliq
+    if uf_norm in catalogo.aliquotas_icms_uf:
+        return uf_norm, catalogo.aliquotas_icms_uf[uf_norm]
+    if uf_norm in ALIQUOTAS_ICMS_INTERNA_POR_UF:
+        return uf_norm, ALIQUOTAS_ICMS_INTERNA_POR_UF[uf_norm]
+    raise ValueError(f"UF inválida para alíquota ICMS padrão: '{opcoes.uf_icms}'.")
+
+
 def corrigir_em_lote(
     importacao: ResultadoImportacao,
     normalizacao: ResultadoNormalizacao,
@@ -259,6 +313,11 @@ def corrigir_em_lote(
     reg_por_linha = {reg.linha: reg for reg in normalizacao.registros}
     usar_virgula = opts.formatar_pis_cofins_virgula_bmweb
     rotulo_reg = _rotulo_regime(crt_enum, regime_enum)
+    uf_icms_norm, aliq_icms_padrao = (
+        _resolver_aliquota_icms_padrao(opts, cat)
+        if opts.preencher_aliquota_icms_cst000
+        else ((opts.uf_icms or UF_PADRAO).strip().upper(), _ALIQ_ZERO)
+    )
 
     linhas_corrigidas: list[LinhaBruta] = []
     alteracoes: list[AlteracaoLote] = []
@@ -351,6 +410,38 @@ def corrigir_em_lote(
                                 valor_anterior=atual_bruto,
                                 valor_novo=alvo,
                                 motivo=f"R-006 ({rotulo} / CRT {crt_enum.value})",
+                            )
+                        )
+
+        if (
+            opts.preencher_aliquota_icms_cst000
+            and crt_enum is CRT.REGIME_NORMAL
+            and _eh_cst_000(importacao.layout, novos_valores)
+        ):
+            col_icms = (
+                "ICMSVENDA"
+                if importacao.layout is LayoutOrigem.BMWEB
+                else "ALIQECF"
+            )
+            if col_icms in novos_valores:
+                atual_icms_bruto = novos_valores[col_icms]
+                if _esta_vazio_ou_zerado(atual_icms_bruto):
+                    alvo_icms = _formatar_aliquota_icms_layout(
+                        aliq_icms_padrao, importacao.layout
+                    )
+                    if atual_icms_bruto.strip() != alvo_icms:
+                        novos_valores[col_icms] = alvo_icms
+                        alteracoes.append(
+                            AlteracaoLote(
+                                linha=linha_bruta.numero_linha,
+                                codigo_produto=codigo_prod,
+                                coluna=col_icms,
+                                valor_anterior=atual_icms_bruto,
+                                valor_novo=alvo_icms,
+                                motivo=(
+                                    f"ICMS padrão {uf_icms_norm} ({aliq_icms_padrao:.2f}%) "
+                                    "para CRT 3 + CST 000"
+                                ),
                             )
                         )
 
